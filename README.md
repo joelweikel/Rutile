@@ -57,6 +57,13 @@ folder before restarting the server:
 On macOS or Linux, use `.venv/bin/python -m pip install -e .`. Restart the server
 and reload the browser to pick up the update.
 
+## Data library
+
+Open **Data** from the main menu to browse sources and the Alloy Studio node
+catalog. Drop a file or choose **Import files** to review its category before
+importing. **Add to Studio** inserts a compatible source or node into the current
+workflow. [Supported formats and source folders](docs/database-management.md)
+
 ## Alloy Studio
 
 Open **Alloy Studio** to edit the prewired Al–4 wt% Cu graph. Enter values
@@ -76,6 +83,12 @@ pins on existing nodes. Select a node and press
 disconnect it or double-click it to add a draggable reroute dot. Use
 **Project** to open the starter, start a blank workflow, or import and export
 `.rutile` files.
+
+Open **Project → Al–Cu optimization starter** and select **Run graph** to search
+90–99.9 wt% Cu for minimum equilibrium density at 1250 K with at least 50 mol%
+disordered FCC. The optimizer plots the initial grid and refinement samples as
+they finish. Its **Best Composition** output supplies the downstream composition input.
+[Optimizer controls](docs/ui-ux.md#alloy-studio-workflows)
 
 Open **Project → Al–Cu starter** for the casting and aging branches of
 Al–4 wt% Cu. **Run graph** runs connected calculations with ready inputs.

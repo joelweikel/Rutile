@@ -1,4 +1,5 @@
 """Material-point equilibrium along a processing schedule, with optional transport context."""
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib.metadata import version
 import math
@@ -7,7 +8,7 @@ from time import monotonic
 import warnings
 
 import numpy as np
-from pycalphad import equilibrium, variables as v
+from pycalphad import Database, equilibrium, variables as v
 from pycalphad.codegen.phase_record_factory import PhaseRecordFactory
 
 from rutile3.data.catalog import checksum
@@ -173,34 +174,54 @@ def calculate_tracer(folder, db, final, components, request, progress):
         return {"state": "unavailable", "reason": str(exc), "engine": "kawin"}
 
 
-def calculate_processing(folder, settings, progress=lambda value: None, *, include_transport=True, include_ordering_evidence=False):
+@dataclass
+class ProcessingSetup:
+    db: Database
+    active: list
+    models: dict
+    records: PhaseRecordFactory
+    provenance: dict
+
+
+def prepare_processing(folder, request):
+    raw = (folder / "source.tdb").read_bytes()
+    source_sha256 = checksum(raw)
+    validate_phase_policy_source(request, source_sha256)
+    converted, conversion = convert(raw)
+    (folder / "solver.tdb").write_bytes(converted)
+    db = parse_tdb(converted)
+    components = list(nominal_composition(request, db)["mole_fraction"])
+    phases, active = available_phases(db, components)
+    if request.route == "arc_melting" and "LIQUID" not in phases:
+        raise ValueError("Arc melting requires a compatible LIQUID phase with Gibbs-energy data.")
+    suppressed = []
+    if request.phase_policy == "fe_cementite":
+        if not STEEL_PHASE_NAMES.keys() <= set(phases):
+            raise ValueError("The solver could not prepare all required Fe–Fe₃C phase models.")
+        suppressed = [phase for phase in phases if phase not in STEEL_PHASE_NAMES]
+        phases = sorted(STEEL_PHASE_NAMES)
+    models, excluded = solver_models(db, active, phases)
+    records = ProcessingPhaseRecords(db, active, [v.N, v.P, v.T], models)
+    return ProcessingSetup(db, active, models, records, {
+        "source_sha256": source_sha256, "solver_source_sha256": checksum(converted), "conversion": conversion,
+        "phases_considered": sorted(models), "excluded_phases": excluded,
+        "phase_policy": {"name": request.phase_policy, "suppressed_phases": suppressed},
+    })
+
+
+def calculate_processing(folder, settings, progress=lambda value: None, *, include_transport=True,
+                         include_ordering_evidence=False, include_ordering_history=False, prepared=None):
     started = monotonic()
     folder = Path(folder)
     request = ProcessingRequest.model_validate(settings)
     settings = request.model_dump(mode="json")
     arc_melting = request.route == "arc_melting"
-    raw = (folder / "source.tdb").read_bytes()
-    source_sha256 = checksum(raw)
-    validate_phase_policy_source(request, source_sha256)
     steel = request.phase_policy == "fe_cementite"
-    converted, conversion = convert(raw)
-    (folder / "solver.tdb").write_bytes(converted)
     with warnings.catch_warnings(record=True) as caught:
-        db = parse_tdb(converted)
+        setup = prepared if prepared is not None else prepare_processing(folder, request)
+        db, active, models, records = setup.db, setup.active, setup.models, setup.records
+        phases = setup.provenance["phases_considered"]
         composition = nominal_composition(request, db)
-        components = list(composition["mole_fraction"])
-        phases, active = available_phases(db, components)
-        if arc_melting and "LIQUID" not in phases:
-            raise ValueError("Arc melting requires a compatible LIQUID phase with Gibbs-energy data.")
-        suppressed = []
-        if steel:
-            if not STEEL_PHASE_NAMES.keys() <= set(phases):
-                raise ValueError("The solver could not prepare all required Fe–Fe₃C phase models.")
-            suppressed = [phase for phase in phases if phase not in STEEL_PHASE_NAMES]
-            phases = sorted(STEEL_PHASE_NAMES)
-        models, excluded = solver_models(db, active, phases)
-        records = ProcessingPhaseRecords(db, active, [v.N, v.P, v.T], models)
-        phases = sorted(models)
         conditions = {v.P: request.pressure_pa, v.N: 1,
                       **{v.X(e): x for e, x in composition["mole_fraction"].items() if e != request.family}}
         states = []
@@ -211,13 +232,16 @@ def calculate_processing(folder, settings, progress=lambda value: None, *, inclu
             point = equilibrium(db, active, phases, {**conditions, v.T: float(temperature)},
                                 model=models, phase_records=records, calc_opts={"pdens": 1000})
             state = phase_state(point, composition["mole_fraction"], temperature, stage)
-            if steel:
-                for phase in state["phases"]:
+            ordering = include_ordering_history or (final and (include_ordering_evidence or request.allow_screening_estimates))
+            for phase in state["phases"]:
+                if steel:
                     phase["display_name"] = STEEL_PHASE_NAMES[phase["phase"]]
-            if final and (include_ordering_evidence or request.allow_screening_estimates):
-                for phase in state["phases"]:
+                if ordering:
                     phase["substitutional_disorder"] = substitutional_disorder(
                         point, db, models[phase["phase"]], phase["composition"])
+                hints = db.phases[phase["phase"]].model_hints
+                if hints.get("ordered_phase") == phase["phase"]:
+                    phase["linked_disordered_phase"] = hints["disordered_phase"]
             states.append(state)
             progress({"stage": stage, "completed_steps": len(states), "total_steps": total,
                       "step_unit": "equilibria", "percent": 100 * len(states) / total,
@@ -248,11 +272,6 @@ def calculate_processing(folder, settings, progress=lambda value: None, *, inclu
                     event_result["warning"] = "The anneal setpoint is in a liquid-containing equilibrium region."
             event_results.append(event_result)
         final = states[-1]
-        for state in states:
-            for phase in state["phases"]:
-                hints = db.phases[phase["phase"]].model_hints
-                if hints.get("ordered_phase") == phase["phase"]:
-                    phase["linked_disordered_phase"] = hints["disordered_phase"]
         mobility = folder / "source.ddb"
         transport = calculate_tracer(folder, db, final, active, request, progress) if include_transport else {"state": "pending"}
     notes = ["Only selected elements are included; no impurities, oxidation, evaporation, or composition loss.",
@@ -273,11 +292,8 @@ def calculate_processing(folder, settings, progress=lambda value: None, *, inclu
             "composition": composition, "initial": initial, "melt": melt, "final": final, "states": states,
             "event_results": event_results,
             "kawin": transport, "assumptions": notes,
-            "provenance": {"created_at": datetime.now(timezone.utc).isoformat(),
-                           "source_sha256": source_sha256, "solver_source_sha256": checksum(converted),
+            "provenance": {**setup.provenance, "created_at": datetime.now(timezone.utc).isoformat(),
                            "mobility_source_sha256": checksum(mobility.read_bytes()) if mobility.exists() else None,
-                           "conversion": conversion, "phases_considered": phases, "excluded_phases": excluded,
-                           "phase_policy": {"name": request.phase_policy, "suppressed_phases": suppressed},
                            "versions": {name: version(name) for name in ("pycalphad", "kawin", "numpy", "scipy")},
                            "solver_warnings": list(dict.fromkeys(str(w.message) for w in caught)),
                            "solver_settings": {"pdens": 1000, "balance_tolerance": 1e-5, "cpu_workers": 1},

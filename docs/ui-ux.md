@@ -6,7 +6,7 @@ See [current capabilities](current-state.md) for implemented workflows and the [
 
 - **Loading.** A one-second black-screen intro reveals the connected Joeltech JT monogram diagonally in Joeltech blue before fading it out. The lab-grown rutile then spins and zooms in, with prismatic rays around the crystal and the white Rutile title appearing over it. There is no Skip intro button; reduced motion bypasses the intro.
 - **Title.** Use **Start** or press a character key, Enter, or Space to open the main menu. The gem responds to dragging and arrow keys, with no hint on the title screen. Vertical drag and arrow controls follow the requested direction; the controls also work on the main menu backdrop. Settings is also available here. The JT monogram appears during the loading sequence.
-- **Main menu.** The crystal approaches and rotates behind the glass tiles. **Alloy Studio** is the featured left tile. **Phase Diagrams** and **Settings** follow it.
+- **Main menu.** The crystal approaches and rotates behind the glass tiles. **Alloy Studio** is the featured left tile. **Phase Diagrams**, **Data**, and **Settings** follow it.
 - **Alloy Studio.** The crystal dives to black before the fullscreen dotted
   canvas and nodes fade in. The toolbar and run bar slide in from the top and
   bottom while the Inspector enters from the right on desktop. Nodes have
@@ -67,7 +67,9 @@ The first visit opens **Al–Cu modeling**. Use **Project → Al–Cu starter** 
 open the preset from another saved workflow. Drag a header to move a node and
 drag empty canvas to pan. Scroll or use the zoom buttons to zoom. **Fit graph**
 fits the current layout. Right-click or press Enter on the focused canvas to
-open Add Node. Type to filter and use arrow keys and Enter to choose a result.
+open Add Node. The groups match the Data screen and start collapsed. Select a
+group to expand it, or type to reveal matching nodes. Use arrow keys and Enter
+to navigate and select.
 Dragging a pin into empty space filters the same menu and connects the new
 node near the release point. Start from an input to find producers, or from
 an output to find consumers. While dragging, compatible pins light up and the
@@ -90,6 +92,31 @@ points, and the starting route, or add and reorder events. The chart uses
 event order on its horizontal axis. The solver calculates equilibrium at
 thermal setpoints and records hold durations, quench media, and cold work
 as processing inputs.
+
+Open **Project → Al–Cu optimization starter** for a wired search, or add a
+**Composition Optimizer** and connect its seed, thermodynamic file and schedule.
+The Cu-rich starter minimizes equilibrium density at 1250 K from 90 to 99.9 wt% Cu
+with a 50 mol% disordered FCC minimum. Its high-temperature schedule starts and
+ends at 1250 K and melts at 1500 K. It uses 17 evenly spaced samples and up
+to 12 refinement samples. Refinement bisects intervals near the best and
+comparable local optima. The objective can also be a named phase fraction,
+with maximize, minimize, or match-target goals. The search varies one addition
+with other additions, pressure, and schedule fixed.
+
+The card highlights the working interval and plots each finished sample. The
+Inspector shows the lowest feasible density over elapsed search time and the
+winner's estimated density at each thermal setpoint. Changing the schedule
+changes the equilibrium snapshots. Only the supplied schedule defines elapsed
+processing durations. Density uses supported phase volumes and requires
+coverage of every final phase. Crosses mark unavailable samples. Amber marks
+compositions below the FCC limit. Wider graph cards place their connections on
+the sides of the optimizer, schedule, and microstructure previews.
+
+Wire **Best Composition** to a downstream **Composition** pin or to **Candidate
+override** on a separate Composition node. The optimizer shows the best sample,
+all tested amounts, and any failed evaluations. Use **Apply to seed composition**
+to copy the result to the original editable input. Applying a different amount
+changes the seed and makes that search stale.
 
 **Thermodynamic File**, **Mobility File**, and **Physical Data File** each show
 their selected file in a compact pill with one output. Phase Data uses the

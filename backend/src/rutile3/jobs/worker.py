@@ -38,6 +38,10 @@ def run(folder):
         value = dict(value)
         if "processing_preview" in value:
             publish_optional("preview.json", value.pop("processing_preview"))
+        if "optimization_preview" in value:
+            if publish_optional("preview.json", value.pop("optimization_preview")):
+                revision += 1
+                published_revision = revision
         if value.get("stage"):
             stage = stage_progress.setdefault(value["stage"], {})
             stage.update({k: value[k] for k in ("completed_steps", "total_steps", "step_unit", "progress_label") if k in value})
@@ -72,7 +76,7 @@ def run(folder):
             write_json(folder / "status.json", {"state": "completed", "stage": "completed", "percent": 100})
             return
         if kind in {"processing", "workflow_equilibrium", "workflow_assignment", "workflow_density", "workflow_tracer",
-                    "workflow_precipitation", "workflow_optical_colors", "workflow_solidification"}:
+                    "workflow_precipitation", "workflow_optical_colors", "workflow_solidification", "workflow_optimization"}:
             progress({"stage": "preparing", "percent": None, "message": "Preparing thermodynamic models"})
             source = (folder / "source.tdb").read_bytes()
             if checksum(source) != request["selection"]["selected_id"]:
@@ -91,6 +95,10 @@ def run(folder):
             if kind in {"workflow_assignment", "workflow_density", "workflow_tracer", "workflow_precipitation",
                         "workflow_optical_colors", "workflow_solidification"}:
                 result = calculate_branch(folder, request, source, progress)
+            elif kind == "workflow_optimization":
+                from rutile3.optimization.phase_fraction import search_phase_fraction
+
+                result = search_phase_fraction(folder, request["settings"], progress)
             else:
                 result = calculate_processing(folder, request["settings"], progress, include_transport=kind == "processing",
                                               include_ordering_evidence=kind == "workflow_equilibrium")
@@ -103,10 +111,15 @@ def run(folder):
             result["provenance"]["physical_source_sha256"] = expected_physical
             if kind == "workflow_equilibrium":
                 result["phase_set"] = equilibrium_phase_set(result, folder.name)
+                if request["selection"].get("optimization_job"):
+                    result["provenance"]["optimization_job"] = request["selection"]["optimization_job"]
             write_json(folder / "result.json", result)
             status = {"state": "completed", "stage": "completed", "percent": 100}
             if "states" in result:
                 status.update(completed_steps=len(result["states"]), total_steps=len(result["states"]), step_unit="equilibria")
+            elif kind == "workflow_optimization":
+                count = len(result["candidates"])
+                status.update(completed_steps=count, total_steps=count, step_unit="candidates")
             write_json(folder / "status.json", status)
             return
         path = Path(request["database_path"])

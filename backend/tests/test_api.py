@@ -1,9 +1,15 @@
+from base64 import b64encode
+from math import exp
+from time import monotonic, sleep
+
 import pytest
 from fastapi.testclient import TestClient
 
 import rutile3.api.app as module
-from rutile3.data.catalog import Catalog
+from rutile3.data.catalog import BUNDLED_SOURCE_ROOT, Catalog
+from rutile3.optimization.phase_fraction import refinement_interval
 from test_diagrams import REGULAR_SOLUTION
+from test_temperature import IDEAL_MELTING
 
 
 @pytest.fixture
@@ -28,6 +34,88 @@ def test_upload_inspect_and_reject_invalid_system(client):
     assert client.get(f"/api/databases/{metadata['id']}").json()["sha256"] == metadata["sha256"]
     response = client.post("/api/diagrams", json={"database_id": metadata["id"], "components": ["AL", "ZN"]})
     assert response.status_code == 422
+
+
+def test_data_library_groups_indexed_sources_and_keeps_reference_bytes(client, tmp_path):
+    source = tmp_path / "sources"
+    source.mkdir()
+    (source / "regular.tdb").write_text(REGULAR_SOLUTION, encoding="utf-8")
+    matcalc = BUNDLED_SOURCE_ROOT / "al" / "mc_al_v2037.tdb"
+    (source / matcalc.name).write_bytes(matcalc.read_bytes())
+    mobility = source / "custom.ddb"
+    mobility.write_bytes(b"$ Mobility companion")
+    module.catalog.scan()
+    rows = {row["name"]: row for row in client.get("/api/library").json()["sources"]}
+    assert rows["regular.tdb"]["kind"] == "thermodynamic"
+    assert rows["regular.tdb"]["node_type"] == "assessmentFile"
+    assert rows[matcalc.name]["kind"] == "thermodynamic" and rows[matcalc.name]["preset"] == "AL"
+    assert rows["custom.ddb"]["kind"] == "mobility"
+    assert {row["name"] for row in client.get("/api/databases").json()["databases"]} == {"regular.tdb", matcalc.name}
+    imported = client.post("/api/workflow/sources/mobility", json={"filename": mobility.name,
+        "content": b64encode(mobility.read_bytes()).decode(), "encoding": "base64"}).json()
+    raw = b"Cu_wt_pct,T_K\r\n5,900\r\n"
+    response = client.post("/api/library/references", json={"filename": "source.csv",
+                           "content": b64encode(raw).decode(), "encoding": "base64"})
+    assert response.status_code == 201, response.text
+    entry = response.json()
+    assert entry["kind"] == "reference_table"
+    assert client.get(f"/api/library/references/{entry['id']}").content == raw
+    rows = {row["name"]: row for row in client.get("/api/library").json()["sources"]}
+    assert rows["custom.ddb"]["id"] == imported["id"] and rows["custom.ddb"]["node_type"] == "mobilityFile"
+    assert rows["source.csv"]["reference"]
+
+
+def test_workflow_optimizer_passes_the_best_sample_to_equilibrium(client, monkeypatch, tmp_path):
+    monkeypatch.setattr("rutile3.jobs.manager.WORKSPACE", tmp_path)
+    monkeypatch.setattr(module, "jobs", module.JobManager())
+
+    def complete(response):
+        assert response.status_code == 202, response.text
+        job = response.json()["id"]
+        deadline = monotonic() + 30
+        while monotonic() < deadline:
+            status = client.get(f"/api/jobs/{job}").json()
+            assert status["state"] != "failed", status
+            if status["state"] == "completed":
+                return job, status, client.get(f"/api/jobs/{job}/result").json()
+            sleep(.05)
+        pytest.fail("The calculation worker did not finish.")
+
+    database = client.post("/api/databases", json={"filename": "ideal.tdb", "content": IDEAL_MELTING.decode()}).json()
+    processing = {"family": "AL", "database_id": database["id"], "composition_basis": "atomic",
+                  "composition_mode": "fixed", "additions": [{"element": "CU", "minimum": 48, "maximum": 48}],
+                  "route": "heat_treatment", "events": [{"kind": "temperature_change", "temperature_k": 1450}]}
+    settings = {"processing": processing, "element": "CU", "minimum": 40, "maximum": 60, "points": 3,
+                "phase": "liquid", "goal": "target", "target_mole_percent": 25}
+    assert client.post("/api/workflow/optimization", json={**settings, "minimum": 61}).status_code == 422
+    job, status, search = complete(client.post("/api/workflow/optimization", json=settings))
+    assert status["step_unit"] == "candidates" and status["completed_steps"] == 3
+    assert search["state"] == "completed"
+    assert search["provenance"]["source_sha256"] == database["sha256"]
+    best = search["best"]
+    assert best["composition"]["nominal_percent"] == {"AL": 50, "CU": 50}
+    ratio_al, ratio_cu = (exp(-delta / (8.3145 * 1450)) for delta in (-4500, 5500))
+    x_solid = (ratio_al - 1) / (ratio_al - ratio_cu)
+    x_liquid = ratio_cu * x_solid
+    assert best["phase_mole_fraction"] == pytest.approx((x_solid - .5) / (x_solid - x_liquid), abs=1e-4)
+
+    downstream = {**processing, "optimization_job": job, "source_only": True}
+    assert client.post("/api/workflow/equilibrium", json=downstream).status_code == 422
+    _, _, equilibrium = complete(client.post("/api/workflow/equilibrium", json={**downstream, "additions": best["additions"]}))
+    assert equilibrium["provenance"]["optimization_job"] == job
+    assert equilibrium["composition"] == best["composition"]
+
+
+def test_refinement_visits_a_second_competitive_local_optimum():
+    scores = [10, 1, 10, 9, 1.1, 9, 10]
+    candidates = [{"amount_percent": amount, "score": score} for amount, score in enumerate(scores)]
+    for _ in range(2):
+        ranked = sorted(candidates, key=lambda row: row["score"])
+        low, high = refinement_interval(candidates, ranked)
+        assert 0 <= low < high <= 2
+        candidates.append({"amount_percent": (low + high) / 2, "score": 5})
+    ranked = sorted(candidates, key=lambda row: row["score"])
+    assert refinement_interval(candidates, ranked) == (3, 4)
 
 
 def test_source_without_gibbs_energy(client):

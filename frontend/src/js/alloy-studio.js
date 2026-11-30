@@ -1,4 +1,5 @@
-import {accepts, alloyAdditions, families, inputPort, materialId, nodeOf, operations, precipitationStarter, restoreGraph, starter} from './alloy-graph.js';
+import {accepts, alloyAdditions, families, inputPort, materialId, nodeLibrary, nodeOf, operations, optimizationStarter, precipitationStarter, restoreGraph, starter} from './alloy-graph.js';
+import {uploadSource} from './source-files.js';
 import {createStudioRuns, studioApi, studioPost} from './alloy-runs.js';
 import {nearestPosition, wireSegment} from './alloy-layout.js';
 import {mergeResearchPhaseData, phaseDataMarkup, removeEditedResearch} from './alloy-phase-data.js';
@@ -7,6 +8,7 @@ import {createReferenceResearch, researchTargets} from './alloy-reference-resear
 import {importPrecipitationParameters, maximumParticleRadius, microstructureMarkup, microstructureSample, phaseColor, renderMicrostructureCanvas} from './alloy-microstructure.js';
 import {appearancePaletteKey, colorPhaseKey, phaseColorLimit, phaseColorRecord, phaseColorsMarkup, polishedReferences} from './alloy-phase-colors.js';
 import {opticalResultMarkup, opticalScreenMarkup, spectralMatrixColors} from './alloy-optical.js';
+import {optimizationUnit, optimizationValue, renderOptimizationPlot} from './alloy-optimizer-plot.js';
 import {initProcessingEvents, processingScheduleMarkup, renderSchedulePlot, restoreScheduleEvents, scheduleIssue, schedulePoints} from './processing-events.js';
 
 const storageKey = 'rutile.alloy-studio.v1';
@@ -48,6 +50,7 @@ function resultMarkup(node, saved, appearance) {
   if (node.type === 'opticalColors') return surfaceMarkup(result.surface_color) + opticalResultMarkup(result, esc, format);
   if (node.type === 'solidification') return solidificationMarkup(result.solidification);
   if (node.type === 'aluminumMechanical') return mechanicalMarkup(result);
+  if (node.type === 'optimizer') return optimizationMarkup(result);
   if (['viewer', 'equilibrium', 'phaseAssignment'].includes(node.type)) return phaseTable(result);
   if (node.type === 'density') {
     const properties = result.properties;
@@ -62,6 +65,46 @@ function resultMarkup(node, saved, appearance) {
         `<li>${esc(element)} · ${Number(value).toExponential(4)} m²/s</li>`).join('')}</ul><p class="fine">${esc(tracer.role)}</p>`;
   }
   return '';
+}
+
+function candidateComposition(candidate) {
+  const {input_basis, nominal_percent} = candidate.composition;
+  const unit = input_basis === 'mass' ? 'wt%' : 'at%';
+  return Object.entries(nominal_percent).map(([element, amount]) => `${esc(element)} ${format(amount)} ${unit}`).join(' · ');
+}
+
+function optimizationMarkup(result) {
+  const {best, candidates, settings, density_schedule = []} = result;
+  const evaluated = candidates.filter(row => row.state === 'evaluated').length;
+  const compositionUnit = settings.processing.composition_basis === 'mass' ? 'wt%' : 'at%';
+  const unit = optimizationUnit(settings);
+  const phase = esc(settings.phase);
+  const density = settings.objective === 'density';
+  const limit = settings.minimum_disordered_fcc_mole_percent;
+  const objective = density ? 'density' : phase;
+  const goal = settings.goal === 'target' ? `Target ${format(settings.target_mole_percent)} mol% ${phase}` :
+    `${settings.goal === 'maximize' ? 'Maximize' : 'Minimize'} ${objective}`;
+  return `<p>${goal} · ${evaluated} of ${candidates.length} candidates evaluated</p>
+    ${limit == null ? '' : `<p>Disordered FCC minimum ${format(limit)} mol%</p>`}
+    ${result.state === 'partial' ? '<p class="studio-warning">Some potentially feasible compositions lack a complete estimate. The best result is limited to the available samples.</p>' : ''}
+    ${best ? `<p class="studio-metric">${format(optimizationValue(best, settings))} <span>${unit}${density ? '' : ' ' + phase}</span></p>
+      ${limit == null ? '' : `<p>${format(100 * best.disordered_fcc_mole_fraction)} mol% disordered FCC</p>`}
+      <p>${candidateComposition(best)}</p><p>${format(best.final.temperature_k)} K · ${format(settings.processing.pressure_pa)} Pa</p>` :
+      '<p class="studio-warning">No usable candidate.</p>'}
+    <details><summary>Sampled compositions</summary><table><thead><tr><th scope="col">${esc(settings.element)} (${compositionUnit})</th>
+      <th scope="col">${objective} (${unit})</th>${limit == null ? '' : '<th scope="col">Disordered FCC (mol%)</th>'}</tr></thead>
+      <tbody>${[...candidates].sort((a, b) => a.amount_percent - b.amount_percent).map(row => `<tr>
+      <th scope="row">${format(row.amount_percent)}${row.amount_percent === best?.amount_percent ? ' · Best' : ''}</th>
+      <td>${row.state === 'evaluated' ? format(optimizationValue(row, settings)) : esc(row.reason)}</td>
+      ${limit == null ? '' : `<td>${row.disordered_fcc_mole_fraction == null ? 'Unavailable' :
+        format(100 * row.disordered_fcc_mole_fraction)}${row.feasible === false ? ' · Below limit' : ''}</td>`}</tr>`).join('')}
+    </tbody></table></details>
+    ${density_schedule.length ? `<details><summary>Winner density along the thermal schedule</summary>
+      <svg data-optimizer-thermal class="studio-optimizer-plot" role="img" aria-label="Winner density by equilibrium step"></svg>
+      <table><thead><tr><th scope="col">Equilibrium step</th><th scope="col">Temperature (K)</th><th scope="col">Density (g/cm³)</th></tr></thead>
+      <tbody>${density_schedule.map(row => `<tr><th scope="row">${esc(row.stage.replaceAll('_', ' '))}</th>
+        <td>${format(row.temperature_k)}</td><td>${row.density.state === 'estimated' ? format(row.density.value_g_cm3) : esc(row.density.reason)}</td></tr>`).join('')}
+      </tbody></table></details>` : ''}`;
 }
 
 function surfaceMarkup(surface) {
@@ -189,6 +232,21 @@ function settingsMarkup(node, catalog) {
       ${s.file ? `<p>${esc(s.file.name)}</p><code>${esc(s.file.id)}</code>` : ''}`;
   }
   if (node.type === 'phaseData') return phaseDataMarkup(s, esc);
+  if (node.type === 'optimizer') return `<label>Vary addition
+      <input data-field="element" maxlength="2" spellcheck="false" value="${esc(s.element)}"></label>
+    <label>Minimum (% in seed basis)<input data-field="minimum" type="number" min="0" max="100" step="any" value="${esc(s.minimum)}"></label>
+    <label>Maximum (% in seed basis)<input data-field="maximum" type="number" min="0" max="100" step="any" value="${esc(s.maximum)}"></label>
+    <label>Initial samples<input data-field="points" type="number" min="3" max="41" step="1" value="${esc(s.points)}"></label>
+    <label>Refinement samples<input data-field="refinement" type="number" min="0" max="32" step="1" value="${esc(s.refinement)}"></label>
+    ${selectField(s, 'objective', 'Objective', [['density', 'Density'], ['phase_fraction', 'Phase fraction']])}
+    ${s.objective === 'phase_fraction' ? `<label>Final equilibrium phase model
+      <input data-field="phase" maxlength="64" spellcheck="false" value="${esc(s.phase)}"></label>` : ''}
+    ${selectField(s, 'goal', 'Goal', [['minimize', 'Minimize'], ['maximize', 'Maximize'],
+      ...(s.objective === 'phase_fraction' ? [['target', 'Match a target']] : [])])}
+    ${s.objective === 'phase_fraction' && s.goal === 'target' ? `<label>Target (mol%)<input data-field="target" type="number" min="0" max="100" step="any" value="${esc(s.target)}"></label>` : ''}
+    <label>Minimum disordered FCC (mol%, optional)
+      <input data-field="fccMinimum" inputmode="decimal" maxlength="8" value="${esc(s.fccMinimum)}"></label>
+    <p class="fine">Samples the full range evenly, then refines the best and similar local optima.</p>`;
   if (node.type === 'phaseAssignment') return `<label><input type="checkbox" data-field="references"
     ${s.references ? 'checked' : ''}> Look up Materials Project references</label>`;
   if (node.type === 'density') return `<label><input type="checkbox" data-field="references" ${s.references ? 'checked' : ''}> Use compatible reference volumes</label>
@@ -250,6 +308,7 @@ export function initAlloyStudio(root) {
     </div><aside class="studio-inspector" aria-label="Node inspector"></aside>
     <section class="studio-drawer studio-project" aria-label="Project" hidden><h2>Project</h2>
       <button type="button" class="glass-button" data-action="starter">Al–Cu starter</button>
+      <button type="button" class="glass-button" data-action="optimization-starter">Al–Cu optimization starter</button>
       <button type="button" class="glass-button" data-action="precipitation-starter">Ni–Al precipitation starter</button>
       <button type="button" class="glass-button" data-action="blank">Blank workflow</button>
       <label>Open workflow<input type="file" data-open-graph accept=".rutile,.json"></label>
@@ -366,6 +425,12 @@ export function initAlloyStudio(root) {
       const input = runs.sourceInput(node, fileKinds[node.type][0]);
       return input.issue ? {text: input.issue, state: 'blocked'} : {text: input.name};
     }
+    const override = node.type === 'composition' && runs.upstream(node, 'candidate');
+    if (override) {
+      const candidate = runs.current(override)?.result.best;
+      return candidate ? {text: `From optimizer · ${candidateComposition(candidate)}`, state: 'complete'} :
+        {text: 'Waiting for a current optimizer candidate'};
+    }
     const issue =
       node.type === 'schedule' ? scheduleIssue(node.settings) :
       operations[node.type].run || operations[node.type].group === 'viewer' ||
@@ -374,6 +439,9 @@ export function initAlloyStudio(root) {
     if (stored && !current) return {text: 'Stale result', state: 'stale'};
     if (current) {
       const result = current.result;
+      if (node.type === 'optimizer') return result.best ?
+        {text: `${format(optimizationValue(result.best, result.settings))} ${optimizationUnit(result.settings)} · ${result.state === 'partial' ? 'partial coverage' : 'best sampled'}`,
+          state: 'complete'} : {text: 'No usable candidate', state: 'unavailable'};
       if (result.microstructure) {
         const {samples, matrix_phase: matrix} = result.microstructure;
         const final = samples.at(-1);
@@ -426,7 +494,7 @@ export function initAlloyStudio(root) {
     nodes.innerHTML = graph.nodes.map(node => {
       const operation = operations[node.type];
       const variable = variableKinds[node.type];
-      const fields = inlineFields(node);
+      const fields = node.type === 'composition' && runs.upstream(node, 'candidate') ? '' : inlineFields(node);
       const pinRows = (io, direction) => Object.entries(io || {}).map(([key, pin]) => {
         const connected = graph.edges.some(edge => direction === 'output' ? edge[0] === node.id && edge[1] === key : edge[2] === node.id && edge[3] === key);
         return `<button type="button" class="studio-pin ${direction}${connected ? ' connected' : ''}${variable ? ' studio-variable-port' : ''}" data-pin="${key}"
@@ -443,7 +511,9 @@ export function initAlloyStudio(root) {
         </button></header>
         ${pinRows(operation.outputs, 'output')}
       </article>`;
-      const configured = node.type === 'schedule' ? `<button type="button" class="studio-schedule-preview" data-edit-schedule aria-label="Edit processing schedule">
+      const configured = node.type === 'optimizer' ? `<button type="button" class="studio-optimizer-preview" data-inspect-optimizer aria-label="Inspect optimization plots">
+          <svg class="studio-optimizer-plot" data-optimizer-card role="img" aria-label="Objective vs composition"></svg></button>` :
+        node.type === 'schedule' ? `<button type="button" class="studio-schedule-preview" data-edit-schedule aria-label="Edit processing schedule">
           <svg class="thermal-plot" role="img" aria-label="Planned temperature by event"></svg>
           <span>Edit schedule</span></button>` : node.type === 'microstructureViewer' ?
         `<button type="button" class="studio-microstructure-preview" data-inspect-microstructure aria-label="Inspect microstructure">
@@ -463,23 +533,46 @@ export function initAlloyStudio(root) {
         ${phases.length > 5 ? `<button type="button" class="studio-pin input studio-more-phases" data-phase-overflow data-type="phase-record">
           <i aria-hidden="true"></i>+${phases.length - 5} in Inspector</button>` : ''}
       </div>` : '';
-      return `<article class="${classes}" ${attributes}>
+      return `<article class="${classes}${configured ? ' studio-visual-node' : ''}" ${attributes}>
         <header><button type="button" class="studio-title" data-title>${esc(title(node))}</button>${operation.run ?
           `<button type="button" class="studio-play" aria-label="Run ${esc(title(node))}" data-play>▶</button>` : ''}</header>
         ${fields ? `<div class="studio-inline-fields" data-inline="${node.type}">${fields}</div>` : ''}
-        ${configured}
-        <div class="studio-pins">${pinRows(operation.inputs, 'input')}${phaseRows}${pinRows(operation.outputs, 'output')}</div>
+        ${configured ? `<div class="studio-visual-content"><div class="studio-side-input">${pinRows(operation.inputs, 'input')}</div>
+          ${configured}<div class="studio-side-output">${pinRows(operation.outputs, 'output')}</div></div>` :
+          `<div class="studio-pins">${pinRows(operation.inputs, 'input')}${phaseRows}${pinRows(operation.outputs, 'output')}</div>`}
         <p class="studio-node-note" ${fields ? 'hidden' : ''}></p><div class="studio-node-rail" hidden><span></span></div></article>`;
     }).join('');
     renderReroutes();
     for (const plot of nodes.querySelectorAll('.studio-schedule-preview svg')) {
       const node = byId(plot.closest('[data-node]').dataset.node);
-      renderSchedulePlot(plot, schedulePoints(node.settings), {compact: true});
+      renderSchedulePlot(plot, schedulePoints(node.settings), {preview: true});
     }
     renderMicrostructurePreviews();
+    for (const node of graph.nodes.filter(node => node.type === 'optimizer')) renderOptimizerPlots(node);
     refreshPinHints();
     refreshStatuses();
     draw();
+  }
+
+  function renderOptimizerPlots(node) {
+    const searching = messages.get(node.id)?.state === 'running';
+    const live = runs.optimizationPreviews.get(node.id);
+    const data = live || (searching ? null : runs.current(node)?.result) || {settings: {...node.settings,
+      element: /^[A-Za-z]{1,2}$/.test(node.settings.element) ? node.settings.element.toUpperCase() : 'Addition',
+      basis: runs.upstream(node, 'composition')?.settings.basis}};
+    const cardPlot = nodes.querySelector(`[data-node="${node.id}"] [data-optimizer-card]`);
+    if (cardPlot) renderOptimizationPlot(cardPlot, data);
+    if (selected !== node.id) return;
+    const plot = inspector.querySelector('[data-optimizer-inspector]');
+    if (plot) renderOptimizationPlot(plot, data);
+    const history = inspector.querySelector('[data-optimizer-history]');
+    if (history) {
+      history.closest('details').hidden = data.settings.objective !== 'density' || data.settings.goal === 'maximize';
+      renderOptimizationPlot(history, data, {elapsed: true});
+    }
+    const thermal = inspector.querySelector('[data-optimizer-thermal]');
+    const saved = runs.results.get(node.id);
+    if (thermal && saved) renderOptimizationPlot(thermal, saved.result, {thermal: true});
   }
 
   function renderMicrostructurePreviews() {
@@ -531,7 +624,7 @@ export function initAlloyStudio(root) {
     for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-disconnect], [data-remove], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) {
       control.disabled = busy;
     }
-    for (const key of ['starter', 'blank']) action(key).disabled = busy;
+    for (const key of ['starter', 'optimization-starter', 'blank']) action(key).disabled = busy;
     find('[data-open-graph]').disabled = busy;
     updateInspectorState();
     draw();
@@ -549,6 +642,8 @@ export function initAlloyStudio(root) {
     const issue = inspector.querySelector('[data-input-issue]');
     issue.hidden = state !== 'blocked';
     issue.textContent = state === 'blocked' ? value.text : '';
+    const apply = inspector.querySelector('[data-apply-candidate]');
+    if (apply) apply.disabled = busy || !runs.current(node)?.result.best;
   }
 
   function renderInspector() {
@@ -574,7 +669,11 @@ export function initAlloyStudio(root) {
       return `<li>${esc(title(byId(edge[0])))} → ${esc(title(target))}
         <button type="button" class="secondary" data-disconnect="${graph.edges.indexOf(edge)}" ${busy ? 'disabled' : ''}>Disconnect ${esc(label)}</button></li>`;
     }).join('');
-    const settings = node.type === 'phaseColors' ? phaseColorsMarkup(node.settings, connectedPhaseKeys(node), esc)
+    const override = node.type === 'composition' && runs.upstream(node, 'candidate');
+    const seed = node.type === 'optimizer' && runs.upstream(node, 'composition');
+    const manualSeed = seed?.type === 'composition' && !runs.upstream(seed, 'candidate');
+    const settings = override ? `<p>Using Best Composition from ${esc(title(override))}.</p>` :
+      node.type === 'phaseColors' ? phaseColorsMarkup(node.settings, connectedPhaseKeys(node), esc)
       : settingsMarkup(node, sourceCatalog);
     const appearance = viewerAppearance(node);
     const assignment = node.type === 'phaseAssignment' ? runs.current(node) : null;
@@ -583,6 +682,11 @@ export function initAlloyStudio(root) {
         <h2 tabindex="-1">${esc(title(node))}</h2><span class="studio-badge" data-inspector-state></span></div>
       <p class="fine studio-warning" data-input-issue hidden></p>
       ${settings ? `<section class="studio-inspector-card studio-settings">${node.type === 'schedule' ? '' : '<h3>Inputs</h3>'}${settings}</section>` : ''}
+      ${node.type === 'optimizer' ? `<section class="studio-inspector-card studio-search-plots">
+        <h3 tabindex="-1">Search progress</h3><svg data-optimizer-inspector class="studio-optimizer-plot" role="img" aria-label="Objective vs composition"></svg>
+        <p class="fine">Cyan band · working interval. Green ring · best feasible sample. Amber · below FCC limit. × · unavailable value.</p>
+        <details open><summary>Best feasible density over search time</summary>
+          <svg data-optimizer-history class="studio-optimizer-plot" role="img" aria-label="Best feasible density vs elapsed time"></svg></details></section>` : ''}
       ${node.type === 'phaseAssignment' ? `<section class="studio-inspector-card"><h3>Phases</h3>
       ${assignment ? `<div class="studio-research-actions">${missing ?
         '<button type="button" class="secondary" data-research-start>Find missing data</button>' : ''}
@@ -591,6 +695,7 @@ export function initAlloyStudio(root) {
       ${result ? `<section class="studio-inspector-card studio-results">${result.result.microstructure ? '' : '<h3>Result</h3>'}
       <p class="fine" data-stale ${runs.current(target) ? 'hidden' : ''}>Stale · values describe the previous run.</p>
       ${resultMarkup(node, result, appearance)}
+      ${manualSeed && result.result.best ? '<button type="button" class="secondary" data-apply-candidate>Apply to seed composition</button>' : ''}
       <button type="button" class="secondary" data-export-result>Export result JSON</button></section>` : ''}
       ${node.type === 'opticalColors' && opticalScreen ? `<section class="studio-inspector-card"><h3>Intermetallic screen</h3>
         ${opticalScreenMarkup(opticalScreen, esc, format)}</section>` : ''}
@@ -628,6 +733,7 @@ export function initAlloyStudio(root) {
       microstructureResize.observe(canvas);
     }
     if (busy) for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-precipitation-file], [data-microstructure-file], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) control.disabled = true;
+    if (node.type === 'optimizer') renderOptimizerPlots(node);
     refreshPinHints();
   }
 
@@ -641,7 +747,7 @@ export function initAlloyStudio(root) {
     persist();
     inspector.querySelector('[data-cooling-controls]').hidden = node.settings.route !== 'arc_melting';
     const plot = nodes.querySelector(`[data-node="${node.id}"] .studio-schedule-preview svg`);
-    renderSchedulePlot(plot, schedulePoints(node.settings), {compact: true});
+    renderSchedulePlot(plot, schedulePoints(node.settings), {preview: true});
     refreshStatuses();
   }
 
@@ -814,7 +920,9 @@ export function initAlloyStudio(root) {
 
   function connect(edge) {
     if (busy || !accepts(graph, edge)) {
-      status.textContent = 'Choose an input with the same data type.';
+      status.textContent = byId(edge[0])?.type === 'optimizer' && edge[3] === 'candidate'
+        ? 'Choose a downstream Composition node, or use Apply to seed composition.'
+        : 'Choose a compatible downstream input.';
       return;
     }
     armed = null;
@@ -860,14 +968,19 @@ export function initAlloyStudio(root) {
 
   function openLibrary(x = 16, y = 16, from = null) {
     if (busy) return;
-    menuState = {anchor: graphPoint(x, y), from};
+    menuState = {anchor: graphPoint(x, y), from, x, y};
     library.hidden = false;
     action('add').setAttribute('aria-expanded', 'true');
     search.value = '';
     filterLibrary();
+    search.focus({preventScroll: true});
+  }
+
+  function positionLibrary() {
+    if (!menuState) return;
+    const {x, y} = menuState;
     library.style.left = `${Math.max(7, Math.min(x, viewport.clientWidth - library.offsetWidth - 7))}px`;
     library.style.top = `${Math.max(7, Math.min(y, viewport.clientHeight - library.offsetHeight - 7))}px`;
-    search.focus({preventScroll: true});
   }
 
   function closeLibrary(restoreFocus = false) {
@@ -880,14 +993,19 @@ export function initAlloyStudio(root) {
   function filterLibrary() {
     const from = menuState?.from;
     const query = search.value.trim().toLowerCase();
-    matches.innerHTML = Object.entries(operations).flatMap(([key, operation]) => {
-      if (key === 'sources') return [];
-      const ports = from ? Object.entries((from.direction === 'input' ? operation.outputs : operation.inputs) || {})
-        .filter(([, port]) => port.type === from.type) : [['', null]];
-      return (operation.title.toLowerCase().includes(query) || key.toLowerCase().includes(query))
-        ? ports.map(([pin, port]) => `<button type="button" data-add="${key}" data-to-pin="${pin}">${operation.title}${port ? ` · ${port.label}` : ''}</button>`)
-        : [];
+    matches.innerHTML = nodeLibrary.map(group => {
+      const buttons = group.nodes.flatMap(([key, operation]) => {
+        const ports = from ? Object.entries((from.direction === 'input' ? operation.outputs : operation.inputs) || {})
+          .filter(([pin, port]) => port.type === from.type &&
+            (from.direction === 'input' ? from.pin !== 'candidate' || key === 'optimizer' :
+              pin !== 'candidate' || byId(from.id).type === 'optimizer')) : [['', null]];
+        return (operation.title.toLowerCase().includes(query) || key.toLowerCase().includes(query))
+          ? ports.map(([pin, port]) => `<button type="button" data-add="${key}" data-to-pin="${pin}">${operation.title}${port ? ` · ${port.label}` : ''}</button>`)
+          : [];
+      }).join('');
+      return buttons ? `<details ${query ? 'open' : ''}><summary>${group.label}</summary>${buttons}</details>` : '';
     }).join('') || '<p class="fine">No matching nodes</p>';
+    positionLibrary();
   }
 
   function insert(button) {
@@ -1022,6 +1140,7 @@ export function initAlloyStudio(root) {
       find('.studio-log ol').innerHTML = logEntries.map(entry => `<li>${esc(entry)}</li>`).join('');
     }
     refreshStatuses();
+    if (node.type === 'optimizer') renderOptimizerPlots(node);
   }
 
   async function run(target) {
@@ -1045,7 +1164,10 @@ export function initAlloyStudio(root) {
     closeLibrary();
     refreshStatuses();
     try { await runs.run(targets, force); }
-    finally { busy = false; progress.hidden = true; refreshStatuses(); renderInspector(); }
+    finally {
+      busy = false; progress.hidden = true; refreshStatuses(); renderInspector();
+      for (const node of targets.filter(node => node.type === 'optimizer')) renderOptimizerPlots(node);
+    }
   }
 
   function setGraph(next) {
@@ -1086,16 +1208,8 @@ export function initAlloyStudio(root) {
   async function uploadFile(node, file) {
     if (!file) return;
     try {
-      if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file of at most 10 MiB.');
       const role = fileKinds[node.type][0];
-      const content = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(',')[1]);
-        reader.onerror = () => reject(new Error('Cannot read this file.'));
-        reader.readAsDataURL(file);
-      });
-      const path = role === 'assessment' ? '/api/databases' : `/api/workflow/sources/${role}`;
-      const data = await studioPost(path, {filename: file.name, encoding: 'base64', content});
+      const data = await uploadSource(file, role);
       if (busy || byId(node.id) !== node) return;
       node.settings.file = {id: data.id, name: data.name || file.name};
       node.settings.preset = '';
@@ -1110,9 +1224,10 @@ export function initAlloyStudio(root) {
     if (!button || suppressClick) return;
     const node = byId(pinOwner(button));
     if (button.hasAttribute('data-title')) select(node.id);
-    else if (button.hasAttribute('data-edit-schedule') || button.hasAttribute('data-inspect-microstructure')) {
+    else if (button.hasAttribute('data-edit-schedule') || button.hasAttribute('data-inspect-microstructure') ||
+        button.hasAttribute('data-inspect-optimizer')) {
       select(node.id);
-      inspector.querySelector('h2').focus();
+      inspector.querySelector(button.hasAttribute('data-inspect-optimizer') ? '.studio-search-plots h3' : 'h2').focus();
     } else if (button.hasAttribute('data-play')) { select(node.id); await run(node); }
     else if (button.hasAttribute('data-phase-overflow')) select(node.id);
     else if (button.dataset.addPhaseData) addPhaseData(byId(selected), button.dataset.addPhaseData);
@@ -1142,6 +1257,20 @@ export function initAlloyStudio(root) {
     } else if (button.hasAttribute('data-export-result')) {
       const result = valueFor(byId(selected));
       if (result) download('rutile-node-result.json', result.result);
+    } else if (button.hasAttribute('data-apply-candidate')) {
+      const optimizer = byId(selected);
+      const best = runs.current(optimizer)?.result.best;
+      const seed = runs.upstream(optimizer, 'composition');
+      if (busy || !best || seed?.type !== 'composition' || runs.upstream(seed, 'candidate')) return;
+      const [first, ...others] = best.additions;
+      Object.assign(seed.settings, {element: first.element, amount: first.maximum,
+        additionalElements: others.map(row => `${row.element} ${row.maximum}`).join(', ')});
+      messages.clear();
+      persist();
+      renderNodes();
+      select(seed.id);
+      inspector.querySelector('h2').focus();
+      status.textContent = 'Best sampled composition applied to the seed.';
     } else if (button.hasAttribute('data-screen-optics')) {
       button.disabled = true;
       try {
@@ -1195,8 +1324,9 @@ export function initAlloyStudio(root) {
       else if (key === 'run') await run();
       else if (key === 'cancel') {
         try { await runs.cancel(); } catch (error) { status.textContent = error.message; }
-      } else if (key === 'starter' || key === 'precipitation-starter' || key === 'blank') {
-        setGraph(key === 'starter' ? starter() : key === 'precipitation-starter' ? precipitationStarter() :
+      } else if (['starter', 'optimization-starter', 'precipitation-starter', 'blank'].includes(key)) {
+        setGraph(key === 'starter' ? starter() : key === 'optimization-starter' ? optimizationStarter() :
+          key === 'precipitation-starter' ? precipitationStarter() :
           {version: 3, name: 'Untitled workflow', nodes: [], edges: []});
         togglePanel('project', false);
       } else if (key === 'save') {
@@ -1319,6 +1449,7 @@ export function initAlloyStudio(root) {
       return;
     }
     node.settings[key] = control.type === 'checkbox' ? control.checked : control.type === 'number' ? control.valueAsNumber : control.value;
+    if (node.type === 'optimizer' && key === 'objective' && node.settings.goal === 'target') node.settings.goal = 'minimize';
     if (node.type === 'phaseColors' || (node.type === 'microstructureViewer' && key === 'grainBoundaries')) {
       persist();
       renderMicrostructurePreviews();
@@ -1335,7 +1466,7 @@ export function initAlloyStudio(root) {
     if (filePreset) node.settings.file = null;
     messages.clear();
     persist();
-    if (filePreset || key === 'firstPrinciples') {
+    if (filePreset || key === 'firstPrinciples' || (node.type === 'optimizer' && ['goal', 'objective'].includes(key))) {
       if (filePreset) renderNodes();
       renderInspector();
       inspector.querySelector(`[data-field="${key}"]`)?.focus({preventScroll: true});
@@ -1356,6 +1487,7 @@ export function initAlloyStudio(root) {
         stale.hidden = Boolean(target && runs.current(target));
       }
       refreshStatuses();
+      if (inspected?.type === 'optimizer') renderOptimizerPlots(inspected);
     }
   });
 
@@ -1404,7 +1536,7 @@ export function initAlloyStudio(root) {
     zoom(event.deltaY < 0 ? 1.12 : .89, x, y);
   }, {passive: false});
   root.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || gesture || event.target.closest('.studio-library, [data-play], [data-edit-schedule], [data-inspect-microstructure], .studio-wire-hit, input, select, label')) return;
+    if (event.button !== 0 || gesture || event.target.closest('.studio-library, [data-play], .studio-visual-content > button, .studio-wire-hit, input, select, label')) return;
     const dot = event.target.closest('.studio-reroute');
     const pin = event.target.closest('[data-pin]');
     if (!viewport.contains(event.target) && !pin?.dataset.owner) return;
@@ -1492,6 +1624,7 @@ export function initAlloyStudio(root) {
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) viewport.addEventListener(event, endGesture);
   window.addEventListener('pointerup', endGesture);
   search.addEventListener('input', filterLibrary);
+  matches.addEventListener('toggle', positionLibrary, true);
   root.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.target.matches('input[data-field]:not([type="checkbox"]), input[data-mp-phase], .studio-schedule-editor input[type="number"]')) {
       event.preventDefault();
@@ -1519,11 +1652,15 @@ export function initAlloyStudio(root) {
       refreshPinHints();
       status.textContent = 'Ready';
     } else if (!library.hidden && library.contains(event.target)) {
-      const choices = [...matches.querySelectorAll('button')];
+      const choices = [...matches.querySelectorAll('summary, details[open] [data-add]')];
+      const firstResult = matches.querySelector('details[open] [data-add]');
       const index = choices.indexOf(event.target);
-      if (event.key === 'ArrowDown' && choices.length) { event.preventDefault(); choices[(index + 1) % choices.length].focus(); }
+      if (event.key === 'ArrowDown' && choices.length) {
+        event.preventDefault();
+        (event.target === search && search.value.trim() && firstResult ? firstResult : choices[(index + 1) % choices.length]).focus();
+      }
       else if (event.key === 'ArrowUp' && index >= 0) { event.preventDefault(); (choices[index - 1] || search).focus(); }
-      else if (event.key === 'Enter' && event.target === search && choices.length) { event.preventDefault(); insert(choices[0]); }
+      else if (event.key === 'Enter' && event.target === search && firstResult) { event.preventDefault(); insert(firstResult); }
     } else if (!editing && !dot && !busy && !gesture && (viewport.contains(event.target) || inspector.contains(event.target)) &&
         removedNode && key === 'z' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
       event.preventDefault();
@@ -1547,7 +1684,23 @@ export function initAlloyStudio(root) {
   new ResizeObserver(draw).observe(viewport);
   renderNodes();
   renderInspector();
+  let restorePending;
   return {
+    async addFromLibrary(type, settings = {}) {
+      await restorePending;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (busy || graph.nodes.length >= 200) {
+        status.textContent = busy ? 'Wait for Alloy Studio to finish before adding a node.' : 'This workflow has reached its node limit.';
+        return;
+      }
+      closeLibrary();
+      const ideal = graphPoint(32, 36);
+      const node = nodeOf(type, ideal.x, ideal.y);
+      Object.assign(node.settings, settings);
+      graph.nodes.push(node);
+      renderNodes();
+      placeNode(node, ideal);
+    },
     mountBack(button) {
       toolbar.prepend(button);
     },
@@ -1566,7 +1719,7 @@ export function initAlloyStudio(root) {
       if (saved.runs.length) {
         busy = true;
         refreshStatuses();
-        void runs.restore(saved.runs).finally(() => { busy = false; renderNodes(); renderInspector(); });
+        restorePending = runs.restore(saved.runs).finally(() => { busy = false; renderNodes(); renderInspector(); });
       }
     },
   };

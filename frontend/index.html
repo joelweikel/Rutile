@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/src/styles/optimization.css?v=2">
   <link rel="stylesheet" href="/src/styles/mechanical.css">
   <link rel="stylesheet" href="/src/styles/alloy-studio.css">
+  <link rel="stylesheet" href="/src/styles/data-library.css">
   <script type="module" src="/src/js/shell.js?v=6"></script>
   <script type="module" src="/src/js/app.js?v=5"></script>
 </head>
@@ -18,6 +19,7 @@
     <symbol id="icon-diagram" viewBox="0 0 32 32"><path d="M5 5v22h22M6 21c5 0 6-13 11-13s5 13 10 13M6 21h21"/></symbol>
     <symbol id="icon-ingot" viewBox="0 0 32 32"><path d="m4 22 4-12h16l4 12-6 4H10l-6-4Zm0 0h24M8 10l4 12m12-12-4 12"/></symbol>
     <symbol id="icon-structure" viewBox="0 0 32 32"><path d="M16 4 27 10v12l-11 6-11-6V10l11-6Zm0 12 11-6M16 16 5 10m11 6v12"/></symbol>
+    <symbol id="icon-data" viewBox="0 0 32 32"><ellipse cx="16" cy="7" rx="10" ry="4"/><path d="M6 7v18c0 2 4.5 4 10 4s10-2 10-4V7M6 13c0 2 4.5 4 10 4s10-2 10-4M6 19c0 2 4.5 4 10 4s10-2 10-4"/></symbol>
     <symbol id="icon-settings" viewBox="0 0 32 32"><path d="M5 8h22M5 16h22M5 24h22"/><circle cx="12" cy="8" r="3"/><circle cx="21" cy="16" r="3"/><circle cx="15" cy="24" r="3"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-back" viewBox="0 0 24 24"><path d="M20 12H5m6-6-6 6 6 6"/></symbol>
@@ -51,11 +53,58 @@
           <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-diagram"/></svg></span>
           <span>Phase diagrams</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
         </button>
+        <button class="menu-tile glass-button" id="menu-data" data-open="data" type="button">
+          <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-data"/></svg></span>
+          <span>Data</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+        </button>
         <button class="menu-tile glass-button" id="menu-settings" data-open="settings" type="button">
           <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-settings"/></svg></span>
           <span>Settings</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
         </button>
       </nav>
+    </section>
+    <section class="screen data-screen" id="screen-data" aria-labelledby="data-heading" hidden>
+      <div class="data-heading">
+        <h1 id="data-heading" tabindex="-1">Data</h1>
+        <button class="primary" id="data-import" type="button">Import files</button>
+        <input id="data-files" type="file" accept=".tdb,.tbd,.ddb,.pdb,.json,.csv,.tsv" multiple hidden>
+      </div>
+      <div class="data-drop">Drop source files anywhere on this screen to review and import them.</div>
+      <nav class="data-jump" aria-label="Data sections">
+        <button class="secondary" type="button" data-data-jump="sources-heading">Sources</button>
+        <button class="secondary" type="button" data-data-jump="nodes-heading">Nodes</button>
+      </nav>
+      <div class="data-layout">
+        <section class="panel data-panel" aria-labelledby="data-sources-heading">
+          <div class="data-panel-heading"><h2 id="data-sources-heading" tabindex="-1">Sources</h2>
+            <button class="secondary" id="data-scan" type="button">Scan folders</button></div>
+          <div class="data-filters">
+            <label>Search sources<input id="data-source-search" type="search" placeholder="Filename or element"></label>
+            <label>Category<select id="data-source-kind"><option value="">All categories</option></select></label>
+          </div>
+          <p id="data-status" class="fine data-status" role="status"></p>
+          <div id="data-source-list"></div>
+          <details class="data-folders"><summary>Source folders</summary><ul id="data-roots"></ul>
+            <form id="data-root-form"><label>Folder path on this computer<input name="path" required maxlength="4096"></label>
+              <button class="secondary" type="submit">Register folder</button></form>
+            <div id="data-findings"></div>
+          </details>
+        </section>
+        <section class="panel data-panel" aria-labelledby="data-nodes-heading">
+          <div class="data-panel-heading"><h2 id="data-nodes-heading" tabindex="-1">Nodes</h2></div>
+          <label>Search nodes<input id="data-node-search" type="search" placeholder="Name or group"></label>
+          <div id="data-node-list"></div>
+        </section>
+      </div>
+      <dialog class="data-dialog" id="data-import-dialog" aria-labelledby="data-import-heading">
+        <h2 id="data-import-heading">Import source files</h2>
+        <ul id="data-import-list"></ul>
+        <p id="data-import-status" role="status"></p>
+        <div class="data-dialog-actions">
+          <button class="secondary" id="data-import-cancel" type="button" autofocus>Cancel</button>
+          <button class="primary" id="data-import-confirm" type="button">Import</button>
+        </div>
+      </dialog>
     </section>
     <!-- New subpages must use .screen and screen-<name>, with data-open="<name>"
          on their menu button, to inherit the shared zoom and content animation. -->

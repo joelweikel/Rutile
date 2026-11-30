@@ -8,6 +8,14 @@ from rutile3.jobs.storage import write_json
 from rutile3.services.property_estimates import estimate_properties
 
 
+def phase_density_model(source, phase, db, temperature, *, allow_parent=False, assessment_sha256=None):
+    try:
+        return source.phase_density(phase, db, temperature, allow_parent=allow_parent,
+                                    assessment_sha256=assessment_sha256)
+    except DensityUnavailable as exc:
+        return {"state": "unavailable", "reason": str(exc)}
+
+
 def local_density_models(folder, result, db):
     models, report = {}, {"state": "unavailable", "reason": "No physical density source was supplied."}
     path = folder / "physical-source.pdb"
@@ -27,12 +35,9 @@ def local_density_models(folder, result, db):
                                       "Source formula temperature bounds do not establish experimentally validated applicability.",
                                       "Density interpolation has not been benchmarked against MatCalc software or published alloy measurements."]}
             for phase in result["final"]["phases"]:
-                try:
-                    models[phase["label"]] = source.phase_density(phase, db, result["final"]["temperature_k"],
-                        allow_parent=settings.get("allow_parent_density", settings.get("allow_screening_estimates", True)),
-                        assessment_sha256=result.get("provenance", {}).get("source_sha256"))
-                except DensityUnavailable as exc:
-                    models[phase["label"]] = {"state": "unavailable", "reason": str(exc)}
+                models[phase["label"]] = phase_density_model(source, phase, db, result["final"]["temperature_k"],
+                    allow_parent=settings.get("allow_parent_density", settings.get("allow_screening_estimates", True)),
+                    assessment_sha256=result.get("provenance", {}).get("source_sha256"))
             write_json(folder / "physical-density-model.json", {**report, "phase_models": models})
         except Exception as exc:
             report = {"state": "unavailable", "reason": f"Physical density source could not be interpreted: {exc}"}

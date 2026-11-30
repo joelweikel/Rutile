@@ -68,6 +68,39 @@ class PhaseChoice(BaseModel):
 
 class WorkflowEquilibrium(ProcessingRequest):
     source_only: bool = False
+    optimization_job: UUID | None = None
+
+
+class WorkflowOptimization(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    processing: ProcessingRequest
+    seed_optimization_job: UUID | None = None
+    element: Element
+    minimum: float = Field(gt=0, lt=100)
+    maximum: float = Field(gt=0, lt=100)
+    points: int = Field(default=17, ge=3, le=41)
+    refinement_points: int = Field(default=0, ge=0, le=32)
+    objective: Literal["phase_fraction", "density"] = "phase_fraction"
+    phase: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9_:+.-]{1,64}$")] | None = None
+    goal: Literal["maximize", "minimize", "target"] = "maximize"
+    target_mole_percent: float = Field(default=50, ge=0, le=100)
+    minimum_disordered_fcc_mole_percent: float | None = Field(default=None, ge=0, le=100)
+    physical_id: CompanionID | None = None
+
+    @model_validator(mode="after")
+    def check_search(self):
+        request = self.processing
+        if request.composition_mode != "fixed" or self.element not in request.nominal_percent() or self.element == request.family:
+            raise ValueError("Choose an existing addition in the fixed seed composition.")
+        if self.minimum >= self.maximum:
+            raise ValueError("The search maximum must exceed its minimum.")
+        if self.maximum + sum(row.maximum for row in request.additions if row.element != self.element) >= 100:
+            raise ValueError("The search maximum and fixed additions must leave a positive base balance.")
+        if self.objective == "phase_fraction" and not self.phase:
+            raise ValueError("Choose the phase model for a phase fraction objective.")
+        if self.objective == "density" and self.goal == "target":
+            raise ValueError("Choose minimize or maximize for density.")
+        return self
 
 
 class WorkflowPhaseAssignment(BaseModel):

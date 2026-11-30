@@ -25,6 +25,12 @@ Keep fixtures small and redistributable; ordinary tests require neither external
 database collections nor credentials. Live browser/worker checks are documented in
 `scripts/README.md`.
 
+The workflow optimizer test uses the analytical ideal-melting binary to check a
+target liquid fraction against the lever rule with 1e-4 absolute fraction
+tolerance. It also checks counted candidates and reuse of the selected composition
+in a downstream equilibrium job. The refinement regression checks that a second
+competitive local optimum receives samples after the first region is narrowed.
+
 Processing regressions use the synthetic ideal-melting fixture and analytical
 Arrhenius tracer diffusion. They check half-maximum
 nominal composition, exact fixed-composition amounts and rejection of ranges,

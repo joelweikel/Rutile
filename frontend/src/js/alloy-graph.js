@@ -3,6 +3,7 @@ import {appearanceModes, phaseColorRecord, restorePhaseColorRecord} from './allo
 import {agedMicrostructure, agingDuration, agingParameters, mechanicalCalibration} from './al-cu-starter.js';
 
 const pin = (label, type) => ({label, type});
+const composition = pin('Composition', 'composition');
 const phase = pin('Phase Set', 'phase-set');
 const finalPhase = pin('Final Phase Set', 'final-phase-set');
 const phaseRecord = pin('Phase Data', 'phase-record');
@@ -14,7 +15,7 @@ const phaseColors = pin('Phase Colors', 'phase-colors');
 const schedule = pin('Schedule', 'schedule');
 export const families = ['AL', 'FE', 'MG', 'MO', 'NI', 'TI'];
 export const operations = {
-  composition: {title: 'Composition', group: 'input', outputs: {composition: pin('Composition', 'composition')},
+  composition: {title: 'Composition', group: 'input', inputs: {candidate: pin('Candidate override', 'composition')}, outputs: {composition},
     settings: {base: 'AL', element: 'CU', amount: 4, basis: 'mass', additionalElements: ''}},
   sources: {title: 'Data Sources', group: 'source', inputs: {
     assessment: pin('Thermodynamic File', 'assessment'), physical: pin('Physical Data File', 'physical'),
@@ -26,8 +27,13 @@ export const operations = {
   schedule: {title: 'Processing Schedule', group: 'input', outputs: {schedule},
     settings: {initial: 298.15, melt: 1873.15, final: 298.15, pressure: 101325, points: 21, route: 'arc_melting', events: []}},
   equilibrium: {title: 'Equilibrium Along Schedule', group: 'model', run: true, inputs: {
-    composition: pin('Composition', 'composition'), assessment, schedule: pin('Schedule', 'schedule')},
+    composition, assessment, schedule},
     outputs: {phase}, settings: {}},
+  optimizer: {title: 'Composition Optimizer', group: 'model', run: true,
+    inputs: {composition: pin('Seed Composition', 'composition'), assessment, schedule, physical},
+    outputs: {candidate: pin('Best Composition', 'composition')},
+    settings: {element: 'CU', minimum: 90, maximum: 99.9, points: 17, refinement: 12, objective: 'density',
+      phase: 'THETA_AL2CU', goal: 'minimize', target: 50, fccMinimum: '50'}},
   phaseAssignment: {title: 'Phase Assignment', group: 'model', run: true, inputs: {phase, physical},
     outputs: {phase: finalPhase}, settings: {references: true, materialIds: {}}},
   phaseData: {title: 'Phase Data', group: 'source', outputs: {data: phaseRecord}, settings: {
@@ -58,6 +64,13 @@ export const operations = {
   microstructureViewer: {title: 'Microstructure Viewer', group: 'viewer', inputs: {microstructure, colors: phaseColors},
     settings: {grainBoundaries: true}},
 };
+
+export const nodeLibrary = Object.entries({
+  input: 'Inputs', source: 'Data Sources', model: 'Models', property: 'Properties', viewer: 'Viewers',
+}).map(([id, label]) => ({
+  id, label, nodes: Object.entries(operations).filter(([key, operation]) => key !== 'sources' && operation.group === id)
+    .sort(([, first], [, second]) => first.title.localeCompare(second.title)),
+}));
 
 const phaseKey = /^record_[a-f0-9]{64}$/;
 export const materialId = /^(?:(?:mp|mvc)-[0-9]{1,20}|mp-[a-z]{1,20})$/;
@@ -108,7 +121,7 @@ function presetFile(role, preset, x, y, id) {
 export function precipitationStarter() {
   const composition = nodeOf('composition', 0, 0, 'composition');
   Object.assign(composition.settings, {base: 'NI', element: 'AL', amount: 12.5, basis: 'atomic'});
-  const solution = nodeOf('schedule', 0, 268, 'solution');
+  const solution = nodeOf('schedule', 0, 325, 'solution');
   const aging = nodeOf('schedule', 314, 370, 'aging');
   const colors = nodeOf('phaseColors', 628, 408, 'phase-colors');
   colors.settings.palette = phaseColorRecord({FCC_A1: '#565e63', GAMMA_PRIME: '#bdc0bc'});
@@ -117,9 +130,9 @@ export function precipitationStarter() {
       events: [{kind: 'anneal', temperature_k: temperature, hold_s: 3600}]});
   }
   return {version: 3, name: 'Ni–Al γ′ precipitation', nodes: [
-    composition, presetFile('assessment', 'NI', 0, 180, 'assessment-file'), solution,
-    nodeOf('equilibrium', 314, 120, 'equilibrium'), aging,
-    nodeOf('precipitation', 628, 180, 'precipitation'), colors, nodeOf('microstructureViewer', 942, 180, 'microstructure-viewer'),
+    composition, presetFile('assessment', 'NI', 0, 250, 'assessment-file'), solution,
+    nodeOf('equilibrium', 560, 120, 'equilibrium'), {...aging, x: 560},
+    nodeOf('precipitation', 1120, 180, 'precipitation'), {...colors, x: 1120}, nodeOf('microstructureViewer', 1420, 180, 'microstructure-viewer'),
   ], edges: [
     ['composition', 'composition', 'equilibrium', 'composition'],
     ['assessment-file', 'file', 'equilibrium', 'assessment'],
@@ -132,15 +145,15 @@ export function precipitationStarter() {
 }
 
 export function starter() {
-  const casting = nodeOf('schedule', 300, 82, 'schedule');
+  const casting = nodeOf('schedule', 270, 32, 'schedule');
   casting.label = 'Casting schedule';
   casting.settings.melt = 1000;
-  const solution = nodeOf('schedule', 300, 484, 'solution');
+  const solution = nodeOf('schedule', 270, 400, 'solution');
   solution.label = 'Solutionizing schedule';
   Object.assign(solution.settings, {route: 'heat_treatment',
     events: [[723, 21600], [773, 21600], [813, 36000]].map(([temperature_k, hold_s]) =>
       ({kind: 'anneal', temperature_k, hold_s}))});
-  const aging = nodeOf('schedule', 600, 724, 'aging');
+  const aging = nodeOf('schedule', 270, 768, 'aging');
   aging.label = 'Aging schedule';
   Object.assign(aging.settings, {route: 'heat_treatment', initial: 813,
     events: [{kind: 'anneal', temperature_k: 453, hold_s: agingDuration}]});
@@ -152,7 +165,7 @@ export function starter() {
   measured.settings.record = JSON.stringify(agedMicrostructure, null, 2);
   const mechanical = nodeOf('aluminumMechanical', 1200, 620, 'aluminum-mechanical');
   mechanical.settings.parameters = JSON.stringify(mechanicalCalibration, null, 2);
-  return {version: 3, name: 'Al–Cu modeling', nodes: [
+  const graph = {version: 3, name: 'Al–Cu modeling', nodes: [
     nodeOf('composition', 0, 220, 'composition'),
     presetFile('assessment', 'AL', 0, 470, 'assessment-file'),
     casting, presetFile('physical', 'configured', 600, 8, 'physical-file'),
@@ -185,6 +198,38 @@ export function starter() {
     ['measured-microstructure', 'microstructure', 'aluminum-mechanical', 'microstructure'],
     ['measured-microstructure', 'microstructure', 'microstructure-viewer', 'microstructure'],
   ]};
+  for (const node of graph.nodes) if (node.x >= 600) node.x += 180;
+  return graph;
+}
+
+export function optimizationStarter() {
+  const graph = starter();
+  const seed = graph.nodes.find(node => node.id === 'composition');
+  const schedule = graph.nodes.find(node => node.id === 'schedule');
+  const assessment = graph.nodes.find(node => node.id === 'assessment-file');
+  const physicalFile = graph.nodes.find(node => node.id === 'physical-file');
+  Object.assign(seed, {x: 0, y: 0, label: 'Seed composition'});
+  seed.settings.amount = 96;
+  Object.assign(assessment, {x: 0, y: 264});
+  Object.assign(physicalFile, {x: 0, y: 328});
+  Object.assign(schedule, {x: 0, y: 405});
+  schedule.label = 'High-temperature casting schedule';
+  Object.assign(schedule.settings, {points: 7, initial: 1250, melt: 1500, final: 1250});
+  const optimizer = nodeOf('optimizer', 540, 116, 'optimizer');
+  const output = nodeOf('composition', 1090, 35, 'optimized-composition');
+  output.label = 'Optimized composition';
+  const equilibrium = nodeOf('equilibrium', 1090, 295, 'optimized-equilibrium');
+  return {version: 3, name: 'Cu-rich Al–Cu density optimization', nodes: [seed, assessment, physicalFile, schedule, optimizer, output, equilibrium],
+    edges: [
+      ['composition', 'composition', 'optimizer', 'composition'],
+      ['assessment-file', 'file', 'optimizer', 'assessment'],
+      ['schedule', 'schedule', 'optimizer', 'schedule'],
+      ['physical-file', 'file', 'optimizer', 'physical'],
+      ['optimizer', 'candidate', 'optimized-composition', 'candidate'],
+      ['optimized-composition', 'composition', 'optimized-equilibrium', 'composition'],
+      ['assessment-file', 'file', 'optimized-equilibrium', 'assessment'],
+      ['schedule', 'schedule', 'optimized-equilibrium', 'schedule'],
+    ]};
 }
 
 function addStarterReferences(graph, assignment) {
@@ -211,6 +256,7 @@ export function accepts(graph, edge) {
   const left = outputs && Object.hasOwn(outputs, output) ? outputs[output] : undefined;
   const right = inputPort(target, input);
   if (!left || !right || left.type !== right.type) return false;
+  if (target.type === 'composition' && source.type !== 'optimizer') return false;
   const pending = [to], seen = new Set();
   while (pending.length) {
     const id = pending.pop();
@@ -234,6 +280,9 @@ export function restoreGraph(data) {
       throw new Error('The workflow has an invalid node.');
     }
     const restored = nodeOf(node.type, Math.max(-10000, Math.min(10000, node.x)), Math.max(-10000, Math.min(10000, node.y)), node.id);
+    if (node.type === 'optimizer' && !Object.hasOwn(node.settings ?? {}, 'objective')) {
+      Object.assign(restored.settings, {objective: 'phase_fraction', fccMinimum: ''});
+    }
     if (typeof node.label === 'string' && node.label.trim()) restored.label = node.label.trim().slice(0, 80);
     for (const [key, initial] of Object.entries(restored.settings)) {
       const value = node.settings?.[key];

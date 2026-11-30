@@ -4,6 +4,7 @@ import {initMaterialsSettings} from './materials-settings.js';
 import {initResearchSettings} from './research-settings.js';
 import {initMechanical} from './mechanical.js';
 import {initAlloyStudio} from './alloy-studio.js';
+import {initDataLibrary} from './data-library.js';
 
 const canvas = document.getElementById('rutile-scene');
 const scene = createRutileScene(canvas, document.getElementById('gem-optics'));
@@ -12,6 +13,10 @@ const materialsSettings = initMaterialsSettings();
 const researchSettings = initResearchSettings();
 const mechanical = initMechanical();
 const studio = initAlloyStudio(document.getElementById('studio-root'));
+const dataLibrary = initDataLibrary(document.getElementById('screen-data'), (type, settings) => {
+  show('studio');
+  void studio.addFromLibrary(type, settings);
+});
 const sections = new Map([...document.querySelectorAll('.screen')].map(section =>
   [section.id.slice('screen-'.length), section]
 ));
@@ -75,6 +80,7 @@ function show(next, moveFocus = true) {
   titleSettings.hidden = next !== 'title';
   document.body.toggleAttribute('data-dive', scene?.setView(next === 'studio' ? 'diagrams' : next) === true);
   if (next === 'studio') studio.open();
+  if (next === 'data') dataLibrary.open();
   if (moveFocus) {
     window.scrollTo(0, 0);
     sections.get(next).querySelector('h1')?.focus({preventScroll: true});
@@ -95,7 +101,7 @@ function goBack() {
     show('studio', false);
     window.scrollTo(0, 0);
     document.getElementById('studio-heading').focus({preventScroll: true});
-  } else if (previous === 'diagrams' || previous === 'studio') {
+  } else if (['diagrams', 'studio', 'data'].includes(previous)) {
     show('menu', false);
     window.scrollTo(0, 0);
     document.getElementById(previous === 'studio' ? 'menu-optimize' : `menu-${previous}`).focus({preventScroll: true});

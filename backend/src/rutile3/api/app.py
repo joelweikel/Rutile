@@ -4,12 +4,12 @@ from contextlib import asynccontextmanager
 import os
 import re
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from uuid import UUID
 from zipfile import BadZipFile
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field, SecretStr
@@ -17,6 +17,7 @@ import requests
 
 from rutile3.api.reference_research import browser_write, research_router
 from rutile3.data import local_settings
+from rutile3.data.library import import_reference, inventory, reference
 from rutile3.data.catalog import Catalog, PROJECT_ROOT
 from rutile3.domain.diagrams import DiagramRequest
 from rutile3.domain.mechanical import StrengthRequest, TensileRequest
@@ -26,7 +27,8 @@ from rutile3.data.tensile import MAX_BYTES, REFERENCES, reference_source
 from rutile3.domain.processing import ProcessingRequest
 from rutile3.domain.microstructure import Microstructure, WorkflowPrecipitation
 from rutile3.domain.workflow import (
-    OpticalPhaseSpectrum, OpticalSurface, WorkflowBranch, WorkflowEquilibrium, WorkflowPhaseAssignment, WorkflowSolidification,
+    OpticalPhaseSpectrum, OpticalSurface, WorkflowBranch, WorkflowEquilibrium, WorkflowOptimization, WorkflowPhaseAssignment,
+    WorkflowSolidification,
 )
 from rutile3.data.processing import (
     sources as processing_sources, resolve_sources, physical_source, physical_source_path, validate_phase_policy_source,
@@ -42,7 +44,7 @@ from rutile3.services.reference_research import ReferenceResearch
 from rutile3.services.research_hosts import ResearchHosts
 from rutile3.services.workflow import (
     submit_aluminum_mechanical, submit_assignment, submit_branch, submit_optical_colors, submit_precipitation,
-    submit_solidification,
+    submit_solidification, submit_optimization, verify_optimized_composition,
 )
 
 catalog, jobs = Catalog(), JobManager()
@@ -160,6 +162,31 @@ class Upload(BaseModel):
     filename: str = Field(max_length=240)
     content: str = Field(max_length=14 * 1024 * 1024)
     encoding: str = "text"
+
+
+@app.get("/api/library")
+def source_library():
+    return inventory(catalog)
+
+
+@app.post("/api/library/references", status_code=201)
+def upload_reference(body: Upload):
+    try:
+        if body.encoding != "base64":
+            raise ValueError("Send the original file bytes as base64.")
+        return import_reference(catalog.workspace, body.filename, b64decode(body.content, validate=True))
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/library/references/{key}")
+def library_reference(key: str):
+    try:
+        name, raw = reference(catalog.workspace, key)
+        return Response(raw, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"})
+    except (ValueError, OSError) as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @app.post("/api/databases")
@@ -289,15 +316,25 @@ def start_processing(body: ProcessingRequest):
 
 @app.post("/api/workflow/equilibrium", status_code=202)
 def start_workflow_equilibrium(body: WorkflowEquilibrium):
-    return submit_processing(body, "workflow_equilibrium", source_only=body.source_only)
+    return submit_processing(body, "workflow_equilibrium", source_only=body.source_only, optimization_job=body.optimization_job)
 
 
-def submit_processing(body, kind, *, source_only=False):
+@app.post("/api/workflow/optimization", status_code=202)
+def start_workflow_optimization(body: WorkflowOptimization):
     try:
+        return {"id": submit_optimization(jobs, catalog, body)}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def submit_processing(body, kind, *, source_only=False, optimization_job=None):
+    try:
+        if optimization_job:
+            verify_optimized_composition(jobs, str(optimization_job), body)
         path, raw, mobility = resolve_sources(catalog, body, attach_mobility=not source_only)
         source_sha256 = checksum(raw)
         validate_phase_policy_source(body, source_sha256)
-        settings = body.model_dump(mode="json", exclude={"source_only"})
+        settings = body.model_dump(mode="json", exclude={"source_only", "optimization_job"})
         settings["use_physical_density"] = body.use_physical_density and not source_only
         physical = physical_source(catalog) if settings["use_physical_density"] else None
         decision = {"selected_id": source_sha256, "source": str(path),
@@ -305,6 +342,8 @@ def submit_processing(body, kind, *, source_only=False):
                     "physical_sha256": checksum(physical["raw"]) if physical else None,
                     "physical_path": physical["path"] if physical else None,
                     "assessment_coverage": "unverified", "selection": "Explicit family companion or manual TDB"}
+        if optimization_job:
+            decision["optimization_job"] = str(optimization_job)
         job_id = jobs.start(path, settings, decision,
                             snapshot=raw, kind=kind, mobility=mobility,
                             physical=physical,

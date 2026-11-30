@@ -3,12 +3,22 @@
 The catalog records source identities, suitability evidence, and selection decisions.
 See the [roadmap](roadmap.md) for remaining browser controls and validation.
 
+**Main menu → Data** lists registered and imported sources and the Alloy Studio
+node catalog. Drop files anywhere on the screen or select **Import files** to
+review a batch before importing. The library categorizes CALPHAD databases by
+their parsed capabilities and mobility and physical companions by format. It
+also stores microstructure JSON, Rutile phase-diagram result JSON, and CSV/TSV
+reference tables. Diagram results and tables can be downloaded as originals.
+Select **Add to Studio** on a compatible source to insert a configured node.
+Use **Source folders** to register a local directory and **Scan folders** to
+refresh the catalog. Folder scans index .tdb, .tbd, .ddb, and .pdb files.
+
 The phase-diagram workspace takes one uploaded thermodynamic file and offers the
 elements parsed from it. The calculation pins that file and records coverage
 uncertainty in the selection provenance. Alloy Studio processing uses the named
 family assessment and its mobility companion by default, with a manual TDB
-option. Source registration, scanning, coverage curation, and saved preferences
-are available through the API. [Processing methods](processing.md)
+option. Coverage curation and saved preferences are available through the API.
+[Processing methods](processing.md)
 
 The catalog defaults to a per-workspace directory under `%LOCALAPPDATA%\Rutile3` on Windows and `~/.local/share/Rutile3` elsewhere. Set `RUTILE_CATALOG_PATH` to a SQLite file on a local disk to override it. Scan results, user preferences, and coverage evidence persist across restarts.
 
@@ -30,7 +40,7 @@ exact element system and capability. Uncertain pinned coverage requires a
 recorded assumption; an ineligible source cannot be selected. Automatic
 selection requires eligible candidates without coverage warnings, and can
 remain unresolved when evidence or phase coverage does not distinguish them.
-A searchable catalog and project preference controls in the browser are planned.
+Project preference and coverage editing controls in the browser are planned.
 
 ## Import and catalog
 

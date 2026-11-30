@@ -3,7 +3,7 @@ import os
 from importlib.metadata import version
 
 from rutile3.data.catalog import checksum
-from rutile3.data.processing import workflow_companion_preset
+from rutile3.data.processing import physical_source, resolve_sources, validate_phase_policy_source, workflow_companion_preset
 from rutile3.data.precipitation import select_parameters
 from rutile3.data.workflow import companion
 from rutile3.domain.processing import ProcessingRequest
@@ -16,6 +16,37 @@ from rutile3.jobs.storage import read_json
 from rutile3.properties.estimates import aggregate
 from rutile3.services.phase_sets import equilibrium_phase_set
 from rutile3.services.physical_properties import calculate_properties, local_density_models
+
+
+def submit_optimization(jobs, catalog, body):
+    if body.seed_optimization_job:
+        verify_optimized_composition(jobs, str(body.seed_optimization_job), body.processing)
+    path, source, _ = resolve_sources(catalog, body.processing, attach_mobility=False)
+    source_hash = checksum(source)
+    validate_phase_policy_source(body.processing, source_hash)
+    settings = body.model_dump(mode="json")
+    settings["processing"].update(include_reference_properties=False, allow_screening_estimates=False,
+                                  use_physical_density=False)
+    physical = None
+    if body.objective == "density":
+        physical = (companion(catalog.workspace, "physical", body.physical_id) if body.physical_id else physical_source(catalog))
+    return jobs.start(path, settings, {"selected_id": source_hash, "assessment_coverage": "unverified",
+                                        "physical_sha256": checksum(physical["raw"]) if physical else None},
+                      snapshot=source, physical=physical, kind="workflow_optimization")
+
+
+def verify_optimized_composition(jobs, job_id, body):
+    if jobs.status(job_id)["state"] != "completed":
+        raise ValueError("Connect a completed composition optimizer with an available candidate.")
+    result = read_json(jobs.folder(job_id) / "result.json")
+    if result.get("kind") != "workflow_optimization" or not result["best"]:
+        raise ValueError("Connect a completed composition optimizer with an available candidate.")
+    seed = result["settings"]["processing"]
+    additions = {row.element: row.maximum for row in body.additions}
+    selected = {row["element"]: row["maximum"] for row in result["best"]["additions"]}
+    if (body.composition_mode != "fixed" or body.family != seed["family"] or
+            body.composition_basis != seed["composition_basis"] or additions != selected):
+        raise ValueError("The composition differs from the connected optimizer candidate.")
 
 
 def pinned_companion(parent, request, role):

@@ -122,7 +122,7 @@ export function schedulePoints({route, initial, melt, final, events}) {
   return points;
 }
 
-export function renderSchedulePlot(plot, points, {compact = false, selected} = {}) {
+export function renderSchedulePlot(plot, points, {compact = false, preview = false, selected} = {}) {
   const width = compact ? 204 : Math.max(220, Math.round(plot.clientWidth || 620));
   const height = compact ? 91 : Math.round(plot.clientHeight || 265);
   const short = height <= 150;
@@ -147,7 +147,7 @@ export function renderSchedulePlot(plot, points, {compact = false, selected} = {
       const active = point.key === selected;
       const showLabel = point.title && (active || i % stride === 0);
       return `${showLabel ? `<text class="thermal-x-label" x="${x(i)}" y="${bottom + (short ? 18 : 24)}" text-anchor="middle">${point.title}</text>` : ''}
-        ${Number.isFinite(point.temperature) ? `<circle ${compact ? '' : `data-point="${i}"`} cx="${x(i)}" cy="${y(point.temperature)}" r="${active ? 6 : 3.5}" class="${active ? 'thermal-active' : ''}"><title>${degrees(point.temperature)}</title></circle>` : ''}`;
+        ${Number.isFinite(point.temperature) ? `<circle ${compact || preview ? '' : `data-point="${i}"`} cx="${x(i)}" cy="${y(point.temperature)}" r="${active ? 6 : 3.5}" class="${active ? 'thermal-active' : ''}"><title>${degrees(point.temperature)}</title></circle>` : ''}`;
     }).join('')}`;
 }
 

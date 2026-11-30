@@ -18,6 +18,7 @@ BUNDLED_SOURCE_ROOT = PROJECT_ROOT / "data" / "matcalc"
 SOURCE_ROOT = Path(os.environ.get("RUTILE_DATABASE_ROOT", BUNDLED_SOURCE_ROOT))
 PARSER = f"pycalphad {version('pycalphad')} / catalog 2"
 SUFFIXES = {".tdb", ".tbd"}
+SUPPORTING_SUFFIXES = {".ddb": "mobility", ".pdb": "physical"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS roots (path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS versions (id TEXT PRIMARY KEY, parser TEXT, metadata TEXT);
@@ -27,6 +28,9 @@ CREATE TABLE IF NOT EXISTS locations (
 );
 CREATE TABLE IF NOT EXISTS scan_findings (
     root TEXT, path TEXT, message TEXT, PRIMARY KEY (root, path)
+);
+CREATE TABLE IF NOT EXISTS supporting_files (
+    root TEXT, path TEXT, sha256 TEXT, role TEXT, PRIMARY KEY (root, path)
 );
 CREATE TABLE IF NOT EXISTS preferences (
     scope TEXT, system TEXT, capability TEXT, id TEXT NOT NULL,
@@ -128,7 +132,7 @@ class Catalog:
             for root in self.roots():
                 if self.scan_cancel.is_set():
                     break
-                discovered, failures = {}, {}
+                discovered, supporting, failures = {}, [], {}
                 with self.connect() as db:
                     previous = [tuple(row) for row in db.execute(
                         "SELECT path, id FROM locations WHERE root=? AND available=1", (str(root),))]
@@ -141,14 +145,19 @@ class Catalog:
                             if self.scan_cancel.is_set():
                                 break
                             path = Path(directory) / filename
-                            if path.suffix.lower() not in SUFFIXES:
+                            suffix = path.suffix.lower()
+                            role = SUPPORTING_SUFFIXES.get(suffix)
+                            if suffix not in SUFFIXES and not role:
                                 continue
                             try:
                                 raw = path.read_bytes()
                                 key = checksum(raw)
-                                if key not in cache:
-                                    cache[key] = self.parse_metadata(raw)
-                                discovered[str(path)] = key
+                                if role:
+                                    supporting.append((str(root), str(path), key, role))
+                                else:
+                                    if key not in cache:
+                                        cache[key] = self.parse_metadata(raw)
+                                    discovered[str(path)] = key
                             except OSError as exc:
                                 failures[str(path)] = str(exc)
                             processed += 1
@@ -163,6 +172,8 @@ class Catalog:
                     db.executemany("UPDATE locations SET available=0 WHERE path=? AND id=? AND root=?",
                                    [(path, key, str(root)) for path, key in previous if path not in discovered])
                     db.execute("DELETE FROM scan_findings WHERE root=?", (str(root),))
+                    db.execute("DELETE FROM supporting_files WHERE root=?", (str(root),))
+                    db.executemany("INSERT INTO supporting_files VALUES (?, ?, ?, ?)", supporting)
                     for path, key in discovered.items():
                         self.store(db, root, path, key, cache[key])
                     db.executemany("INSERT INTO scan_findings VALUES (?, ?, ?)",
@@ -198,6 +209,10 @@ class Catalog:
     def findings(self):
         with self.connect() as db:
             return [dict(row) for row in db.execute("SELECT path, message FROM scan_findings ORDER BY path")]
+
+    def supporting_files(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute("SELECT DISTINCT path, sha256, role FROM supporting_files ORDER BY path")]
 
     def inspect(self, key):
         for record in self.records():

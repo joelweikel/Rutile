@@ -3,7 +3,8 @@
 Rutile already supports binary equilibrium maps and a node-based Alloy Studio
 with material-point equilibrium, phase assignment, density and elasticity,
 tracer diffusion, classic Scheil, scoped isothermal precipitation, spectral
-color, and conditional aluminum mechanical calculations. See
+color, conditional aluminum mechanical calculations, and bounded composition
+search for a density or equilibrium phase-fraction objective. See
 [current capabilities](current-state.md) for the limits of each feature.
 The items below are priorities, not claims of completed work.
 
@@ -19,7 +20,7 @@ The items below are priorities, not claims of completed work.
 4. Add a saved-run browser and portable workflow/result exchange with source
    identity, missing-source recovery and redistribution restrictions. Currently
    the browser restores only its last graph and available local job results.
-5. Surface catalog search, coverage evidence, and compatible source choices in
+5. Surface coverage evidence and compatible source choices in
    the UI. Provide reusable, condition-scoped kinetic and mechanical parameter
    records alongside the existing phase-property research workflow.
 
@@ -34,8 +35,8 @@ The items below are priorities, not claims of completed work.
 - Validate mechanical stages against condition-matched microstructure, flow and
   hardness measurements. Add particle cutting, damage or fracture models only
   where their required inputs and applicability are established.
-- Develop composition and process sweeps and optimization only over supported
-  models, validity ranges and explicit feasibility or unavailable states.
+- Extend optimization to more composition variables, process sweeps and property
+  objectives where model validity and feasibility can be established.
 - Expand alloy-family and optical coverage with separately sourced parameters,
   provenance and independent transfer benchmarks.
 - Improve phase-identity resolution using source-specific model signatures,
@@ -54,9 +55,9 @@ not interchangeable. [Aluminum modeling](aluminum-family-modeling.md)
 
 ## Database and phase-diagram validation
 
-Catalog registration, checksums, source selection and manual coverage evidence
-exist through the API; a searchable catalog and evidence editor in the browser
-remain to be built. A source's declared elements do not establish assessed
+The Data screen supports catalog search, folder registration, and source import.
+Source-selection and coverage-evidence editing controls remain to be built.
+A source's declared elements do not establish assessed
 interaction coverage. [Database management](database-management.md)
 
 Binary mapping includes boundary tracing and fallback mapping, independent
