@@ -5,7 +5,7 @@ import math
 import pytest
 from pydantic import ValidationError
 
-from rutile3.data.catalog import BUNDLED_SOURCE_ROOT
+from rutile3.data.catalog import BUNDLED_SOURCE_ROOT, PROJECT_ROOT, checksum
 from rutile3.domain.processing import ProcessingRequest
 from rutile3.engines.matcalc import attach_mobility, convert
 from rutile3.engines.processing import calculate_processing, nominal_composition
@@ -52,6 +52,32 @@ def test_fixed_composition_uses_exact_amounts(basis):
 def test_fixed_composition_rejects_ranges():
     with pytest.raises(ValidationError, match="equal minimum and maximum"):
         settings(composition_mode="fixed")
+
+
+def test_cu_ni_sn_example_brackets_measured_melting_range(tmp_path):
+    source = PROJECT_ROOT / "examples" / "CuNiSn-03Mie-rutile.tdb"
+    raw = source.read_bytes()
+    (tmp_path / "source.tdb").write_bytes(raw)
+    request = ProcessingRequest(
+        family="CU",
+        database_id=checksum(raw),
+        composition_basis="atomic",
+        composition_mode="fixed",
+        additions=[{"element": "NI", "minimum": 15, "maximum": 15},
+                   {"element": "SN", "minimum": 5, "maximum": 5}],
+        initial_temperature_k=1200,
+        melt_temperature_k=1400,
+        final_temperature_k=1200,
+        cooling_points=3,
+        include_reference_properties=False,
+        use_physical_density=False,
+        allow_screening_estimates=False,
+    )
+    result = calculate_processing(tmp_path, request.model_dump(), include_transport=False)
+    # The setpoints bracket the DSC onsets in Yu et al. (2019), Table 2.
+    expected_phases = [{"FCC_A1", "GAMMA"}, {"LIQUID"}, {"FCC_A1", "LIQUID"}, {"FCC_A1", "GAMMA"}]
+    assert [{phase["phase"] for phase in state["phases"]} for state in result["states"]] == expected_phases
+    assert result["provenance"]["source_sha256"] == request.database_id
 
 
 @pytest.mark.parametrize("family,elements", [("NI", ["C"]), ("FE", ["CR"]), ("FE", ["C", "MN"])])

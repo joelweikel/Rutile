@@ -52,6 +52,11 @@ tolerance. The final cementite amount must agree with the carbon lever rule
 within 1e-4 absolute molar phase fraction. The test also checks source pinning
 and the recorded phase exclusions. [Steel phase policy](../../docs/processing.md#plain-carbon-steel-equilibrium)
 
+The Cu–Ni–Sn example regression checks solid, liquid, and mixed phase
+assemblages in a schedule for Cu–15 at% Ni–5 at% Sn. The setpoints bracket the
+DSC onsets reported by Yu et al. (2019) at that composition.
+[Example scope and benchmark](../../examples/README.md#cunisn)
+
 Property-reference tests are offline and check composition plus prototype
 screening, deprecated/unstable tensor rejection, analytical density and volume
 fractions, Voigt/Reuss/Hill ordering, missing-data behavior, cached API responses,

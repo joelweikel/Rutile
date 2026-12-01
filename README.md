@@ -64,6 +64,9 @@ catalog. Drop a file or choose **Import files** to review its category before
 importing. **Add to Studio** inserts a compatible source or node into the current
 workflow. [Supported formats and source folders](docs/database-management.md)
 
+Try a ternary equilibrium schedule with the included
+[Cu–Ni–Sn example](examples/README.md#cunisn).
+
 ## Alloy Studio
 
 Open **Alloy Studio** to edit the prewired Al–4 wt% Cu graph. Enter values
