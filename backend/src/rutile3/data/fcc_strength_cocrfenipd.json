@@ -1,0 +1,39 @@
+{
+  "material_condition": "Equiatomic CoCrFeNiPd, random FCC reference calculation of Yin and Curtin at 293 K",
+  "matrix_phase": "FCC",
+  "matrix_atomic_fractions": {"Co": 0.2, "Cr": 0.2, "Fe": 0.2, "Ni": 0.2, "Pd": 0.2},
+  "temperature_k": 293,
+  "strain_rate_s": 0.001,
+  "parameter_atomic_fractions": {"Co": 0.2, "Cr": 0.2, "Fe": 0.2, "Ni": 0.2, "Pd": 0.2},
+  "parameter_temperature_k": 293,
+  "lattice_parameter_angstrom": 3.66864172749,
+  "misfit_volumes_angstrom3": {"Co": -1.224, "Cr": -0.074, "Fe": -0.254, "Ni": -1.404, "Pd": 2.956},
+  "cubic_elastic_constants_gpa": {"c11": 208, "c12": 125, "c44": 107},
+  "applicability": {
+    "random_disordered_fcc": "supported",
+    "well_separated_partials": "supported",
+    "random_polycrystal": "supported"
+  },
+  "sources": {
+    "matrix": {
+      "kind": "sourced",
+      "reference": "Equiatomic random matrix used in the 293 K model comparison, Yin and Curtin, Fig. 2. https://doi.org/10.1080/21663831.2020.1739156"
+    },
+    "misfit_volumes": {
+      "kind": "assessed",
+      "reference": "Yin and Curtin, Table 1. Their Vegard approximation transfers apparent volumes inferred from Ni alloys to this composition. Subtracting the modeled mean 12.344 Å³/atom gives the listed misfits. They are estimates for the quinary matrix. https://doi.org/10.1080/21663831.2020.1739156"
+    },
+    "lattice_parameter": {
+      "kind": "calculated",
+      "reference": "Conventional FCC cell edge from four times the authors' modeled mean atomic volume of 12.344 Å³/atom. https://doi.org/10.1080/21663831.2020.1739156"
+    },
+    "elastic_constants": {
+      "kind": "calculated",
+      "reference": "Quinary VASP-SQS stiffness, Yin and Curtin, Table 2. The authors used static DFT stiffness for the 293 K calculation. Thermal softening was not independently measured in this record. https://doi.org/10.1080/21663831.2020.1739156"
+    },
+    "applicability": {
+      "kind": "sourced",
+      "reference": "Yin and Curtin use a random polycrystal and report TEM partial separation consistent with the core approximation. This reproduces their random-alloy reference. The physical specimen exhibited composition fluctuations, had 135 µm grains, and yielded at 410 MPa versus the modeled 495 MPa. https://doi.org/10.1080/21663831.2020.1739156"
+    }
+  }
+}

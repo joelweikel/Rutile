@@ -97,11 +97,7 @@ function goBack() {
   } else if (previous === 'optimize') {
     show('studio');
     document.querySelector(`#studio-root [data-alloy-mode="${optimization.mode}"]`)?.focus({preventScroll: true});
-  } else if (previous === 'mechanical') {
-    show('studio', false);
-    window.scrollTo(0, 0);
-    document.getElementById('studio-heading').focus({preventScroll: true});
-  } else if (['diagrams', 'studio', 'data'].includes(previous)) {
+  } else if (['diagrams', 'studio', 'data', 'mechanical'].includes(previous)) {
     show('menu', false);
     window.scrollTo(0, 0);
     document.getElementById(previous === 'studio' ? 'menu-optimize' : `menu-${previous}`).focus({preventScroll: true});

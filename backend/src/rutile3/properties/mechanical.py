@@ -2,6 +2,8 @@
 import numpy as np
 from scipy.optimize import brentq, least_squares
 
+from rutile3.domain.mechanical import VickersCalibration
+
 
 def _elastic_line(strain, stress, peak):
     for upper in (.20, .30, .40, .50):
@@ -29,7 +31,7 @@ def _crossing(x, y, target):
     return index, float(x[index] + weight * (x[index + 1] - x[index]))
 
 
-def _fit_flow(strain, stress, modulus):
+def _fit_flow(strain, stress, modulus, vickers):
     true_stress = stress * (1 + strain)
     plastic = np.log1p(strain) - true_stress / modulus
     support = (plastic >= .002) & (true_stress > 0)
@@ -63,8 +65,16 @@ def _fit_flow(strain, stress, modulus):
         hardening = increment * np.exp(-x / scale) / scale
         return hardening * (1 - y / modulus) - y
 
-    peak_strain = brentq(peak_condition, low, high) if peak_condition(low) > 0 > peak_condition(high) else None
+    peak_strain = brentq(peak_condition, low, high) if peak_condition(low) > 0 >= peak_condition(high) else None
     curve_strain, curve_stress = engineering(np.linspace(low, high, 200))
+    hardness = None
+    if vickers is None:
+        hardness_reason = "Supply a condition-matched Vickers calibration and load."
+    elif low <= vickers.representative_plastic_strain <= high:
+        hardness = float(vickers.constraint_factor * flow(vickers.representative_plastic_strain, *fit.x) / 9.80665)
+        hardness_reason = None
+    else:
+        hardness_reason = "The representative indentation strain falls outside the measured fit range."
     return {
         "model": "voce_v1",
         "initial_flow_stress_mpa": initial,
@@ -77,11 +87,12 @@ def _fit_flow(strain, stress, modulus):
         "engineering_curve": {"strain": curve_strain.tolist(), "stress_mpa": curve_stress.tolist()},
         "fitted_uts_mpa": float(engineering(peak_strain)[1]) if peak_strain is not None else None,
         "fitted_uniform_elongation_fraction": float(engineering(peak_strain)[0]) if peak_strain is not None else None,
-        "estimated_vickers_hv": float(3 * flow(.08, *fit.x) / 9.80665) if low <= .08 <= high else None,
+        "estimated_vickers_hv": hardness,
+        "vickers_unavailable_reason": hardness_reason,
     }
 
 
-def analyze_tension(strain, stress, *, young_gpa=None, shear_gpa=None):
+def analyze_tension(strain, stress, *, young_gpa=None, shear_gpa=None, vickers: VickersCalibration | None = None):
     strain, stress = np.asarray(strain, dtype=float), np.asarray(stress, dtype=float)
     if (strain.ndim != 1 or strain.shape != stress.shape or len(strain) < 12
             or not np.isfinite(strain).all() or not np.isfinite(stress).all()):
@@ -116,7 +127,7 @@ def analyze_tension(strain, stress, *, young_gpa=None, shear_gpa=None):
             proof_strain = float(corrected[index] + (.002 - plastic_offset[index]) *
                                  (corrected[index + 1] - corrected[index]) /
                                  (plastic_offset[index + 1] - plastic_offset[index]))
-            fit = _fit_flow(corrected[index + 1:peak_index + 1], stress[index + 1:peak_index + 1], modulus)
+            fit = _fit_flow(corrected[index + 1:peak_index + 1], stress[index + 1:peak_index + 1], modulus, vickers)
         if fit is None:
             warnings.append("The curve has too little usable uniform plastic strain for a Voce fit, or the fit did not converge.")
         elif fit["parameter_at_bound"]:

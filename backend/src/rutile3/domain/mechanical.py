@@ -2,6 +2,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from rutile3.domain.microstructure import Positive, Record, Source
+
+
+class VickersCalibration(Record):
+    source: Source
+    force_kgf: Positive
+    representative_plastic_strain: float = Field(gt=0, le=1)
+    constraint_factor: float = Field(gt=0, le=10)
+
 
 class TensileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
@@ -17,6 +26,7 @@ class TensileRequest(BaseModel):
     shear_gpa: float | None = Field(default=None, ge=.01, le=1000)
     initial_gauge_length_mm: float | None = Field(default=None, ge=.01, le=1e5)
     final_gauge_length_mm: float | None = Field(default=None, ge=.01, le=1e5)
+    vickers: VickersCalibration | None = None
 
     @model_validator(mode="after")
     def validate_source(self):

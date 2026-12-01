@@ -29,7 +29,9 @@
 .strength-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 5px 0; }
 .strength-row button { padding: 6px 9px; }
 .strength-composition .secondary { width: auto; }
-#strength-neighbors { padding-left: 20px; }
+#strength-records { padding-left: 20px; }
+#fcc-record { width: 100%; box-sizing: border-box; resize: vertical; font: .85rem monospace; }
+#fcc-method { overflow-wrap: anywhere; }
 #tensile-details { overflow-wrap: anywhere; }
 @media (max-width: 850px) {
   .mechanical-layout { grid-template-columns: minmax(0, 1fr); }

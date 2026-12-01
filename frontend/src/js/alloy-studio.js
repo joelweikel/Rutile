@@ -138,7 +138,8 @@ function mechanicalMarkup(result) {
     ['crack_initiation', 'Mode-I crack initiation stress', 'critical_remote_stress_mpa', 'MPa'],
     ['elongation_at_break', 'Elongation at break', 'value_fraction', '%'],
   ];
-  return `${value.gaps?.length ? `<ul class="studio-warning">${value.gaps.map(gap => `<li>${esc(gap)}</li>`).join('')}</ul>` : ''}
+  return `${result.provenance && !result.provenance.microstructure_job ? '<p class="fine">This result uses a fixed imported microstructure. Changing the graph composition or schedule requires a new matched input.</p>' : ''}
+    ${value.gaps?.length ? `<ul class="studio-warning">${value.gaps.map(gap => `<li>${esc(gap)}</li>`).join('')}</ul>` : ''}
     <dl>${metrics.map(([key, label, field, unit]) => {
       const row = value.properties[key];
       return `<dt>${label}</dt><dd>${Number.isFinite(row[field])
@@ -1301,7 +1302,7 @@ export function initAlloyStudio(root) {
         condition: {temperature_k: null, strain_rate_per_s: null, orientation: '', specimen: '',
           gauge_length_mm: null, gauge_cross_section_mm2: null},
         flow: {source: '', applicability: '', validity: {temperature_k: [null, null],
-          strain_rate_per_s: [null, null], solute_mole_fraction: {}}, young_modulus_gpa: null, shear_modulus_gpa: null,
+          strain_rate_per_s: [null, null], solute_mole_fraction: {}, joint_solute_coverage: []}, young_modulus_gpa: null, shear_modulus_gpa: null,
           base_crss_mpa: null, taylor_factor: null, burgers_vector_m: null, hall_petch_mpa_sqrt_m: null,
           taylor_dislocation_coefficient: null, solute_crss_mpa: {}, saturation_increment_mpa: null,
           characteristic_plastic_strain: null, maximum_plastic_strain: null},

@@ -217,7 +217,7 @@ def calculate_aluminum_branch(folder, request, progress):
             "provenance": {"microstructure_job": request["selection"]["microstructure_job"],
                            "microstructure_source": microstructure.source, "microstructure_origin": microstructure.origin,
                            "microstructure_sha256": checksum(microstructure.model_dump_json().encode()),
-                           "model": "fcc_aluminum_voce_v1", "scipy_version": version("scipy"),
+                           "model": "fcc_aluminum_voce_v2", "scipy_version": version("scipy"),
                            "upstream": upstream.get("provenance")}}
 
 

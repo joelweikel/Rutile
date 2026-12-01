@@ -195,7 +195,7 @@
 .menu-grid {
   pointer-events: auto;
   display: grid;
-  grid-template-columns: 1.22fr repeat(3, 1fr);
+  grid-template-columns: 1.22fr repeat(4, minmax(0, 1fr));
   gap: clamp(8px, 1.2vw, 18px);
   width: min(100%, 1040px);
 }

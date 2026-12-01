@@ -51,10 +51,10 @@ can submit an equilibrium phase simulation using the specified composition or,
 in Optimize alloy, a nominal composition. Optimize alloy does not run an optimizer or evaluate the entered objectives and property limits.
 [Processing](processing.md)
 
-A measured tensile-curve analysis and a composition-based strength prototype
-exist in the backend and frontend, but the current interface has no navigation
-entry for their screen. The composition prototype is unsuitable for new-alloy
-design. [Mechanical methods](mechanical-properties.md)
+**Mechanical properties** on the main menu offers measured tensile-curve
+analysis, a multicomponent FCC solid-solution contribution, and lookup of
+reported strength for matching additions and processing class in local Al
+and steel tables. [Mechanical methods and benchmarks](mechanical-properties.md)
 
 ## Sources, results and portability
 

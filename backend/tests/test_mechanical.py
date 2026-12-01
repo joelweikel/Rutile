@@ -2,9 +2,13 @@ import numpy as np
 import pytest
 
 from rutile3.data.tensile import read_tensile
-from rutile3.domain.mechanical import StrengthRequest
+from rutile3.domain.mechanical import StrengthRequest, VickersCalibration
 from rutile3.properties.mechanical import analyze_tension
-from rutile3.properties.strength import estimate_strength
+from rutile3.data.strength import matching_strength_records
+
+
+VICKERS = VickersCalibration(source="Analytical test fixture", force_kgf=1,
+                             representative_plastic_strain=.08, constraint_factor=3)
 
 
 def test_uniaxial_voce_analysis_preserves_measured_peak_and_fits_uniform_flow():
@@ -25,7 +29,10 @@ def test_uniaxial_voce_analysis_preserves_measured_peak_and_fits_uniform_flow():
     assert result["fit"]["characteristic_plastic_strain"] == pytest.approx(.055, rel=.01)
     assert result["fit"]["rmse_mpa"] < .1
     assert result["fit"]["fitted_uts_mpa"] == pytest.approx(stress.max(), abs=.1)
-    assert result["fit"]["estimated_vickers_hv"] == pytest.approx(90.5, abs=.3)
+    assert result["fit"]["estimated_vickers_hv"] is None
+    assert "calibration" in result["fit"]["vickers_unavailable_reason"]
+    calibrated = analyze_tension(strain, stress, young_gpa=70, vickers=VICKERS)
+    assert calibrated["fit"]["estimated_vickers_hv"] == pytest.approx(90.5, abs=.3)
 
 
 def test_units_row_and_true_stress_rejection():
@@ -40,31 +47,24 @@ def test_units_row_and_true_stress_rejection():
 def test_peak_without_load_drop_and_insufficient_hardness_support():
     strain = np.linspace(0, .03, 150)
     stress = np.minimum(70_000 * strain, 200 + 400 * strain)
-    result = analyze_tension(strain, stress, young_gpa=70)
+    result = analyze_tension(strain, stress, young_gpa=70, vickers=VICKERS)
     assert not result["measured"]["peak_confirmed"]
     assert result["fit"]["estimated_vickers_hv"] is None
+    assert "fit range" in result["fit"]["vickers_unavailable_reason"]
     with pytest.raises(ValueError, match="reverses"):
         analyze_tension(np.r_[strain, strain[::-1]], np.r_[stress, stress[::-1]], young_gpa=70)
 
 
-def test_strength_interpolates_unmeasured_chemistry_and_holds_out_duplicate_records():
-    rows = [([100 - magnesium, magnesium], 1, 100 + 20 * magnesium, 150 + 30 * magnesium, str(index))
-            for index, magnesium in enumerate(np.linspace(1, 4, 31))]
-    rows.append(([97, 3], 1, 160, 240, "duplicate"))
-    result = estimate_strength(rows, ["AL", "MG"], "AL", {"AL": 96.95, "MG": 3.05})
-    assert result["state"] == "estimated"
-    assert result["strength_mpa"]["yield"] == pytest.approx(161, abs=2)
-    assert result["strength_mpa"]["uts"] == pytest.approx(241.5, abs=3)
-    assert all(neighbor["distance"] > 0 for neighbor in result["neighbors"])
-    assert any(len(neighbor["source_rows"]) == 2 for neighbor in result["neighbors"])
-    validation = result["validation"]
-    assert (validation["records"], validation["compositions"]) == (32, 31)
-    assert validation["mae_mpa"]["yield"] < validation["condition_median_mae_mpa"]["yield"]
-
-    outside = estimate_strength(rows, ["AL", "MG"], "AL", {"AL": 94, "MG": 6})
-    assert outside["state"] == "unavailable"
-    assert outside["strength_mpa"] is None
-    assert any("MG" in message for message in outside["warnings"])
+def test_strength_lookup_preserves_source_rows_and_requires_all_additions():
+    elements = ["AL", "MG", "SI"]
+    rows = [([.967, .03, .003], 100, 110, 170, "1", None, "aged"),
+            ([96.7, 3, .3], 1, None, 165, "2", None, "aged"),
+            ([96.7, 3, None], 1, 130, 190, "3", None, "aged")]
+    matched = matching_strength_records(rows, elements, "AL", {"MG": 3, "SI": .3})
+    assert [(r["source_record"], r["yield_mpa"], r["uts_mpa"]) for r in matched] == [
+        ("1", 110, 170), ("2", None, 165)]
+    assert not matching_strength_records(rows, elements, "AL", {"MG": 3})
+    assert not matching_strength_records(rows, elements, "AL", {"MG": 3.0001, "SI": .3})
 
 
 @pytest.mark.parametrize("additions", [{"AL": 3}, {"MG": float("nan")}, {"MG": 40, "SI": 11}])

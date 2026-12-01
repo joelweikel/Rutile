@@ -269,6 +269,7 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     }
     const saved = results.get(node.id);
     if (!saved) return null;
+    if (node.type === 'aluminumMechanical' && saved.result.provenance?.model !== 'fcc_aluminum_voce_v2') return null;
     if (node.type === 'equilibrium' && saved.result.phase_set?.phases.some(
       phase => phase.linked_disordered_phase && !phase.substitutional_disorder)) return null;
     try { return saved.key === signature(node) ? saved : null; }

@@ -21,6 +21,9 @@ from rutile3.data.library import import_reference, inventory, reference
 from rutile3.data.catalog import Catalog, PROJECT_ROOT
 from rutile3.domain.diagrams import DiagramRequest
 from rutile3.domain.mechanical import StrengthRequest, TensileRequest
+from rutile3.domain.fcc_strength import FccStrengthRequest
+from rutile3.data.fcc_strength import reference_comparison, reference_inputs
+from rutile3.properties.fcc_strength import calculate_fcc_strength
 from rutile3.domain.aluminum import WorkflowAluminumMechanical
 from rutile3.data.strength import ELEMENTS, SOURCES
 from rutile3.data.tensile import MAX_BYTES, REFERENCES, reference_source
@@ -244,6 +247,17 @@ def mechanical_references():
         {field: source[field] for field in ("label", "material", "condition", "url")} | {"id": key}
         for key, source in REFERENCES.items() if (root / source["folder"] / source["file"]).is_file()
     ]}
+
+
+@app.get("/api/mechanical/fcc-strength/{example}")
+def fcc_strength_example(example: Literal["nicocr", "cocrfenipd"]):
+    return reference_inputs(example)
+
+
+@app.post("/api/mechanical/fcc-strength")
+def fcc_solution_strength(body: FccStrengthRequest):
+    result = calculate_fcc_strength(body)
+    return {**result, "reference_comparison": reference_comparison(body, result)}
 
 
 @app.get("/api/mechanical/strength/sources")

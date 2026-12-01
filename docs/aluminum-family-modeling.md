@@ -71,6 +71,10 @@ Al–Zn–Mg–Cu case. The base fills the balance.
 The mechanical and spectral nodes provide input templates. A particle-free
 measured state uses an empty precipitate array. Results retain the inputs,
 sources, ranges, calculation assumptions and coverage gaps.
+The flow calculation can use a sourced spherical Orowan bypass description
+for dilute populations and requires joint calibration coverage for matrices
+with multiple solutes. Proof stress is available only when the uniform
+tensile branch reaches the offset intersection before its calibration or failure limit.
 
 [Processing methods](processing.md) · [Precipitation](precipitation.md) ·
 [Spectral color](optical-colors.md) · [Mechanical properties](mechanical-properties.md)

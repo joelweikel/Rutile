@@ -1,10 +1,12 @@
 """Condition and calibration records for an aluminum mechanical calculation."""
 
+from math import fsum
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from rutile3.domain.mechanical import VickersCalibration
 from rutile3.domain.microstructure import Microstructure, Phase, Positive, Record, Source
 from rutile3.domain.workflow import Element
 
@@ -18,10 +20,44 @@ class TensileCondition(Record):
     gauge_cross_section_mm2: Positive
 
 
+SoluteFraction = Annotated[float, Field(ge=0, le=.5)]
+SoluteBounds = tuple[SoluteFraction, SoluteFraction]
+_FRACTION_TOLERANCE = 1e-12
+
+
+class JointSoluteCoverage(Record):
+    source: Source
+    solute_mole_fraction: dict[Element, SoluteBounds] = Field(min_length=2, max_length=20)
+    total_solute_mole_fraction: SoluteBounds
+
+    @model_validator(mode="after")
+    def validate_envelope(self):
+        ranges = self.solute_mole_fraction.values()
+        if "AL" in self.solute_mole_fraction:
+            raise ValueError("Aluminum must be omitted from the joint solute coverage.")
+        if any(low > high or high == 0 for low, high in ranges):
+            raise ValueError("Joint solute bounds must be ascending with positive upper bounds.")
+        low, high = self.total_solute_mole_fraction
+        if (low > high or high == 0 or fsum(bound[0] for bound in ranges) > high + _FRACTION_TOLERANCE
+                or fsum(bound[1] for bound in ranges) < low - _FRACTION_TOLERANCE):
+            raise ValueError("Total solute bounds must be ascending and overlap the joint composition envelope.")
+        return self
+
+    def covers(self, solutes: dict[str, float]) -> bool:
+        def inside(value, bounds):
+            low, high = bounds
+            return low - _FRACTION_TOLERANCE <= value <= high + _FRACTION_TOLERANCE
+
+        return (solutes.keys() == self.solute_mole_fraction.keys()
+                and all(inside(value, self.solute_mole_fraction[element]) for element, value in solutes.items())
+                and inside(fsum(solutes.values()), self.total_solute_mole_fraction))
+
+
 class CalibrationRange(Record):
     temperature_k: tuple[Positive, Positive]
     strain_rate_per_s: tuple[Positive, Positive]
     solute_mole_fraction: dict[Element, Annotated[float, Field(gt=0, le=.5)]] = Field(max_length=20)
+    joint_solute_coverage: list[JointSoluteCoverage] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def ordered_ranges(self):
@@ -29,6 +65,9 @@ class CalibrationRange(Record):
             raise ValueError("Calibration range limits must be in ascending order.")
         if "AL" in self.solute_mole_fraction:
             raise ValueError("Aluminum is the solvent and must be omitted from the solute range.")
+        if any(high > self.solute_mole_fraction.get(element, 0)
+               for coverage in self.joint_solute_coverage for element, (_, high) in coverage.solute_mole_fraction.items()):
+            raise ValueError("Joint solute bounds must stay within the calibration's per-solute maxima.")
         return self
 
 
@@ -56,13 +95,35 @@ class FlowCalibration(Record):
         return self
 
 
+class SphericalOrowanScope(Record):
+    source: Source
+    applicability: Source
+    random_dilute_dispersion_confirmed: Literal[True]
+    glide_looping_confirmed: Literal[True]
+    radius_m: tuple[Positive, Positive]
+    volume_fraction: tuple[Positive, Positive]
+    temperature_k: tuple[Positive, Positive]
+    strain_rate_per_s: tuple[Positive, Positive]
+    orientation: Source
+
+    @model_validator(mode="after")
+    def ordered_ranges(self):
+        ranges = (self.radius_m, self.volume_fraction, self.temperature_k, self.strain_rate_per_s)
+        if any(lower > upper for lower, upper in ranges):
+            raise ValueError("Spherical Orowan scope limits must be in ascending order.")
+        if self.volume_fraction[1] > .0075:
+            raise ValueError("The supported spherical spacing approximation covers up to 0.75 vol% particles.")
+        return self
+
+
 class ParticleObstacles(Record):
     phase: Phase
-    model: Literal["calibrated_spacing", "theta_prime_plate"] = "calibrated_spacing"
+    model: Literal["calibrated_spacing", "theta_prime_plate", "spherical_orowan"] = "calibrated_spacing"
     effective_spacing_m: float | None = Field(default=None, ge=1e-10)
     bypass_coefficient: float | None = Field(default=None, gt=0, le=10)
     transformation_crss_mpa: float | None = Field(default=None, gt=0, le=1e4)
     transformation_source: Source | None = None
+    spherical_orowan_scope: SphericalOrowanScope | None = None
 
     @model_validator(mode="after")
     def check_bypass_inputs(self):
@@ -70,6 +131,8 @@ class ParticleObstacles(Record):
             raise ValueError("The calibrated spacing model requires spacing and a bypass coefficient.")
         if self.model == "theta_prime_plate" and self.phase != "THETA_PRIME":
             raise ValueError("The plate bypass model applies to THETA_PRIME.")
+        if (self.model == "spherical_orowan") != (self.spherical_orowan_scope is not None):
+            raise ValueError("Spherical Orowan bypass requires its own sourced applicability scope.")
         if (self.transformation_crss_mpa is None) != (self.transformation_source is None):
             raise ValueError("A condition-calibrated particle transformation stress requires its source.")
         return self
@@ -87,13 +150,6 @@ class DeformationState(Record):
         if len({item.phase for item in self.particle_obstacles}) != len(self.particle_obstacles):
             raise ValueError("Each particle obstacle record must identify a different phase.")
         return self
-
-
-class VickersCalibration(Record):
-    source: Source
-    force_kgf: Positive
-    representative_plastic_strain: float = Field(gt=0, le=1)
-    constraint_factor: float = Field(gt=0, le=10)
 
 
 class CrackCondition(Record):

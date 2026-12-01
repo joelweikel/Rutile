@@ -15,8 +15,8 @@ The items below are priorities, not claims of completed work.
    or schedule and could mistake the fixed mechanical result for a prediction.
 2. Make the guided Optimize alloy form's phase-simulation-only status clear, or
    replace it with an executable, bounded workflow when supported objectives exist.
-3. Expose the measured tensile-analysis workflow through normal navigation and
-   retain measured data and fitted calibration with their material conditions.
+3. Extend condition-matched mechanical benchmarks to held-out processing
+   histories, including tensile peak loads and independently measured hardness.
 4. Add a saved-run browser and portable workflow/result exchange with source
    identity, missing-source recovery and redistribution restrictions. Currently
    the browser restores only its last graph and available local job results.

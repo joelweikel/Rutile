@@ -1,4 +1,5 @@
 import {initStrength} from './strength.js';
+import {initFccStrength} from './fcc-strength.js';
 
 const $ = id => document.getElementById(id);
 const number = (value, digits = 2) => Number.isFinite(value)
@@ -9,7 +10,7 @@ async function api(path, options) {
   const response = await fetch(path, options);
   const payload = await response.json();
   if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail :
-    payload.detail?.map?.(entry => entry.msg).join(' ') || 'Check the tensile test inputs.');
+    payload.detail?.map?.(entry => [entry.loc?.slice(1).join('.'), entry.msg].filter(Boolean).join(' · ')).join(' ') || 'Check the calculation inputs.');
   return payload;
 }
 
@@ -124,6 +125,10 @@ function createPlot(canvas, readout) {
 
 export function initMechanical() {
   const loadStrength = initStrength(api);
+  initFccStrength(api);
+  $('mechanical-mode').addEventListener('change', event => {
+    for (const mode of ['trace', 'fcc', 'strength']) $(mode + '-layout').hidden = mode !== event.target.value;
+  });
   const form = $('tensile-form'), source = $('tensile-source'), results = $('tensile-results');
   const upload = $('tensile-upload'), cancelButton = $('tensile-cancel'), runButton = $('tensile-run');
   const status = $('tensile-status');
@@ -184,8 +189,10 @@ export function initMechanical() {
       withUnit(100 * fit.fitted_uniform_elongation_fraction, '%'), 'Voce peak']);
     if (Number.isFinite(measured.elongation_after_fracture_fraction)) metrics.push(['Elongation after fracture',
       withUnit(100 * measured.elongation_after_fracture_fraction, '%'), 'Reassembled gauge lengths']);
-    metrics.push(['Vickers hardness', withUnit(fit?.estimated_vickers_hv, 'HV'),
-      Number.isFinite(fit?.estimated_vickers_hv) ? 'Flow-stress estimate' : 'Needs fit coverage at 8% plastic strain']);
+    const hardness = settings.vickers ? fit?.estimated_vickers_hv : null;
+    metrics.push(['Vickers hardness', withUnit(hardness, 'HV'),
+      Number.isFinite(hardness) ? `Calibrated estimate · ${number(settings.vickers.force_kgf)} kgf`
+        : fit?.vickers_unavailable_reason || 'Needs a fitted flow curve and calibration']);
     $('tensile-metrics').replaceChildren(...metrics.map(([label, reading, note]) => {
       const card = document.createElement('div'), term = document.createElement('dt'), desc = document.createElement('dd');
       const detail = document.createElement('small');
@@ -258,6 +265,20 @@ export function initMechanical() {
     const reference = source.value;
     const body = {young_gpa: optional('tensile-young'), shear_gpa: optional('tensile-shear'),
       initial_gauge_length_mm: optional('tensile-gauge-initial'), final_gauge_length_mm: optional('tensile-gauge-final')};
+    const vickers = {
+      source: $('tensile-vickers-source').value.trim(),
+      force_kgf: optional('tensile-vickers-load'),
+      representative_plastic_strain: optional('tensile-vickers-strain'),
+      constraint_factor: optional('tensile-vickers-factor'),
+    };
+    if (vickers.source || [vickers.force_kgf, vickers.representative_plastic_strain, vickers.constraint_factor]
+      .some(value => value !== null)) {
+      if (!Object.values(vickers).every(value => value)) {
+        message('Complete all four Vickers calibration inputs.', true);
+        return;
+      }
+      body.vickers = vickers;
+    }
     const file = $('tensile-file').files[0];
     if (!reference && (!file || file.size > 2 * 1024 * 1024)) {
       message('Choose a tensile file no larger than 2 MB.', true);

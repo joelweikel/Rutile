@@ -87,6 +87,11 @@ family-wide validation or evidence of transfer to a new alloy condition.
 Mechanical tests use a synthetic Voce tensile trace with a known hardening law
 to check proof stress, engineering peak stress, fitted hardening and the
 conditional Vickers estimate. They also exercise strain units, incomplete
-traces and validation of inputs. Separate tests cover the current composition
-prototype's numerical behavior on synthetic data. Experimental verification
+traces and validation of inputs. Reference-lookup tests check that separate
+measurements survive and that every reported addition matches. The aluminum
+looping test reproduces the first calculated Orowan increment in Seidman et al.
+Table 1 within 1 MPa using rounded radius and volume fraction. The FCC tests
+reproduce published NiCoCr and CoCrFeNiPd calculations within 1 MPa and
+exercise out-of-domain and missing-data paths. The reported experimental
+discrepancies are recorded separately. Experimental verification
 of the current scoped model and its transfer to new alloys belongs to the [mechanistic workflow](../../docs/mechanical-properties.md#model-inputs-and-experimental-checks).

@@ -111,6 +111,12 @@ Changing composition or schedule does not update its result. For another
 condition, supply a matching microstructure and calibration.
 [Aluminum models and data requirements](docs/aluminum-family-modeling.md)
 
+Open **Mechanical properties** from the main menu to analyze a tensile trace,
+calculate random-FCC solid-solution strengthening, or retrieve reported Al and
+steel strengths by composition and processing class. NiCoCr and CoCrFeNiPd
+reference calculations include comparisons with independent tensile measurements.
+[Methods, inputs and limits](docs/mechanical-properties.md)
+
 **Project → Guided setup → Optimize alloy** collects goals and limits but
 currently runs only a nominal equilibrium phase simulation; it does not
 optimize candidates. Workflow export saves the graph definition, not its run

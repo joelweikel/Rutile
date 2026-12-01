@@ -168,9 +168,10 @@ Scheil, precipitation, optical and conditional mechanical branches. See
 
 ## Mechanical properties
 
-The tensile-analysis API accepts a CSV or TSV upload or a locally available
-reference test; its screen currently has no navigation entry. The separate
-composition-based strength prototype is unsuitable for new-alloy design.
+The main menu's **Mechanical properties** screen accepts a tensile CSV or TSV
+upload or a locally available reference test. The analysis selector also offers
+FCC solid-solution strengthening with editable literature records and reported
+strength lookup for matching compositions and processing classes.
 Alloy Studio has a conditional aluminum mechanical node using a calculated or
 imported microstructure and a condition-matched calibration.
 [Mechanical properties and model requirements](mechanical-properties.md)

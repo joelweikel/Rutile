@@ -9,7 +9,7 @@ def unavailable(reason):
     return {"state": "unavailable", "reason": reason}
 
 
-def particle_bypass(obstacle, population, flow, solutes):
+def particle_bypass(obstacle, population, flow, solutes, condition=None):
     shear = flow.shear_modulus_gpa * 1000
     burgers = flow.burgers_vector_m
     if obstacle.model == "calibrated_spacing":
@@ -18,6 +18,27 @@ def particle_bypass(obstacle, population, flow, solutes):
     aspect = population.aspect_ratio
     fraction = population.volume_fraction
     poisson = flow.young_modulus_gpa / (2 * flow.shear_modulus_gpa) - 1
+    if obstacle.model == "spherical_orowan":
+        scope = obstacle.spherical_orowan_scope
+        if (population.shape != "sphere" or aspect not in (None, 1) or radius is None
+                or fraction is None or not -1 < poisson < .5):
+            raise ValueError(f"Spherical Orowan bypass for {obstacle.phase} requires a spherical population, "
+                             "mean radius, volume fraction and consistent matrix elastic constants.")
+        if not (scope.radius_m[0] <= radius <= scope.radius_m[1]
+                and scope.volume_fraction[0] <= fraction <= scope.volume_fraction[1]):
+            raise ValueError(f"Particle radius or volume fraction for {obstacle.phase} is outside "
+                             "the demonstrated spherical Orowan range.")
+        if (condition is None or condition.orientation != scope.orientation
+                or not scope.temperature_k[0] <= condition.temperature_k <= scope.temperature_k[1]
+                or not scope.strain_rate_per_s[0] <= condition.strain_rate_per_s <= scope.strain_rate_per_s[1]):
+            raise ValueError(f"The tensile condition for {obstacle.phase} is outside the spherical Orowan scope.")
+        # Seidman et al. (2002), Eqs. 5–6. The sectioning correction is in the spacing;
+        # the logarithm uses the 3D mean radius. Taylor conversion is applied by the caller.
+        diameter = 2 * radius
+        spacing = (sqrt(3 * pi / (4 * fraction)) - 1.64) * radius
+        if diameter <= burgers or spacing <= 0:
+            raise ValueError(f"Spherical Orowan geometry for {obstacle.phase} is outside the line-tension model.")
+        return .4 * shear * burgers * log(diameter / burgers) / (pi * sqrt(1 - poisson) * spacing)
     if (solutes.keys() != {"CU"} or population.shape != "plate" or radius is None or aspect is None
             or not 0 < fraction <= .03 or not -1 < poisson < .5):
         raise ValueError("Theta-prime plate bypass requires a binary Al–Cu matrix, dilute plate volume fraction, "
@@ -43,6 +64,10 @@ def calculate_aluminum_mechanical(microstructure, parameters):
         gaps.append("The final sample needs a majority-Al matrix composition on a mole basis.")
     if any(item.volume_fraction is None for item in sample.precipitates):
         gaps.append("Supply the final volume fraction of each particle population.")
+    elif sum(item.volume_fraction for item in sample.precipitates) >= 1:
+        gaps.append("Particle volume fractions must leave a continuous aluminum matrix for the flow model.")
+    if microstructure.matrix_phase in populations:
+        gaps.append("The matrix phase cannot also be a particle obstacle.")
     if populations.keys() != obstacles.keys():
         gaps.append("Supply an applicable bypass model for each present particle population.")
     solutes = {element: amount for element, amount in (composition or {}).items() if element != "AL" and amount > 0}
@@ -53,13 +78,17 @@ def calculate_aluminum_mechanical(microstructure, parameters):
     out_of_range = sorted(e for e, x in solutes.items() if x > validity.solute_mole_fraction.get(e, 0))
     if out_of_range:
         gaps.append("Matrix solutes exceed the stated calibration limits for " + ", ".join(out_of_range) + ".")
+    joint_coverage = None
+    if len(solutes) >= 2:
+        joint_coverage = next((coverage for coverage in validity.joint_solute_coverage if coverage.covers(solutes)), None)
+        if joint_coverage is None:
+            elements = ", ".join(sorted(solutes))
+            gaps.append(f"Supply sourced joint flow calibration coverage for the matrix composition with {elements}.")
     condition = parameters.condition
     if not validity.temperature_k[0] <= condition.temperature_k <= validity.temperature_k[1]:
         gaps.append("The test temperature is outside the calibration range.")
     if not validity.strain_rate_per_s[0] <= condition.strain_rate_per_s <= validity.strain_rate_per_s[1]:
         gaps.append("The test strain rate is outside the calibration range.")
-    if flow.maximum_plastic_strain < .002:
-        gaps.append("The calibrated strain range must extend to the 0.2% proof stress.")
     if gaps:
         return missing_flow(gaps)
 
@@ -67,7 +96,7 @@ def calculate_aluminum_mechanical(microstructure, parameters):
     modulus = flow.young_modulus_gpa * 1000
     burgers = flow.burgers_vector_m
     try:
-        bypass = {phase: particle_bypass(obstacles[phase], population, flow, solutes)
+        bypass = {phase: particle_bypass(obstacles[phase], population, flow, solutes, condition)
                   for phase, population in populations.items()}
     except ValueError as error:
         return missing_flow([str(error)])
@@ -87,11 +116,12 @@ def calculate_aluminum_mechanical(microstructure, parameters):
     increment = flow.saturation_increment_mpa
     linear = flow.linear_hardening_mpa
     limit = flow.maximum_plastic_strain
-    if initial + increment + linear * limit >= modulus:
-        return missing_flow(["The flow stress is incompatible with the supplied elastic modulus."])
 
     def true_stress(strain):
         return initial - increment * expm1(-strain / scale) + linear * strain
+
+    if true_stress(limit) >= modulus:
+        return missing_flow(["The flow stress is incompatible with the supplied elastic modulus."])
 
     def engineering(plastic):
         stress = true_stress(plastic)
@@ -104,25 +134,16 @@ def calculate_aluminum_mechanical(microstructure, parameters):
         slope = increment * exp(-plastic / scale) / scale + linear
         return slope * (1 - stress / modulus) - stress
 
-    # The proof definition is in engineering stress and strain.
-    def proof_offset(plastic):
-        point = engineering(plastic)
-        return point["engineering_strain"] - point["engineering_stress_mpa"] / modulus - .002
-
-    if proof_offset(0) < 0:
-        proof = engineering(brentq(proof_offset, 0, .002))
-        proof_result = {"state": "estimated", "value_mpa": proof["engineering_stress_mpa"], **proof}
-    else:
-        proof_result = unavailable("The 0.2% offset crosses before the calibrated plastic branch.")
-
+    initially_stable = hardening_balance(0) > 0
     peak_strain = None
-    if hardening_balance(0) > 0 >= hardening_balance(limit):
+    if initially_stable and hardening_balance(limit) <= 0:
         peak_strain = brentq(hardening_balance, 0, limit)
     peak = engineering(peak_strain) if peak_strain is not None else None
     tensile = ({"state": "estimated", "value_mpa": peak["engineering_stress_mpa"],
                 "uniform_elongation_fraction": peak["engineering_strain"], "mode": "diffuse necking"}
-               if peak else unavailable("The calibrated flow curve does not resolve an interior tensile peak."))
-    if not peak and hardening_balance(limit) > 0:
+               if peak else unavailable("The flow curve is still rising at the calibration limit."
+                                        if initially_stable else "Uniform tensile flow is unstable at plastic onset."))
+    if not peak and initially_stable:
         tensile["rising_curve_endpoint"] = engineering(limit)
     hardness = unavailable("Supply a condition-matched Vickers calibration and load.")
     vickers = parameters.vickers
@@ -134,20 +155,36 @@ def calculate_aluminum_mechanical(microstructure, parameters):
 
     elongation = unavailable("Supply a condition- and specimen-matched rupture calibration.")
     rupture = parameters.uniform_fracture
-    uniform_limit = peak_strain if peak_strain is not None else limit
+    uniform_limit = peak_strain if peak_strain is not None else limit if initially_stable else 0
     if rupture:
         strain = rupture.critical_true_plastic_strain
-        if strain <= limit and hardening_balance(0) > 0 and hardening_balance(strain) > 0:
+        if strain <= uniform_limit:
             fractured = engineering(strain)
             elongation = {"state": "estimated", "value_fraction": fractured["engineering_strain"],
                           "method": "Uniform engineering gauge strain immediately before calibrated rupture"}
-            tensile = {"state": "estimated", "value_mpa": fractured["engineering_stress_mpa"],
-                       "mode": "calibrated pre-necking rupture"}
+            if peak_strain is None or strain < peak_strain:
+                tensile = {"state": "estimated", "value_mpa": fractured["engineering_stress_mpa"],
+                           "mode": "calibrated pre-necking rupture"}
             uniform_limit = strain
         else:
-            elongation = unavailable("Rupture falls outside the uniform calibrated flow range. A post-necking specimen model is required.")
+            elongation = unavailable("Rupture falls after the loss of uniform tensile flow. A post-necking specimen model is required."
+                                     if peak or not initially_stable else
+                                     "Rupture falls beyond the calibrated tensile strain range.")
             if peak:
                 tensile["mode"] = "necking-controlled peak before modeled post-necking rupture"
+
+    # The offset line is defined in engineering coordinates.
+    def proof_offset(plastic):
+        point = engineering(plastic)
+        return point["engineering_strain"] - point["engineering_stress_mpa"] / modulus - .002
+
+    if proof_offset(0) > 0:
+        proof_result = unavailable("The 0.2% offset crosses before the calibrated plastic branch.")
+    elif uniform_limit == 0 or proof_offset(uniform_limit) < 0:
+        proof_result = unavailable("The 0.2% offset intersection is outside the uniform calibrated flow range.")
+    else:
+        proof = engineering(brentq(proof_offset, 0, uniform_limit))
+        proof_result = {"state": "estimated", "value_mpa": proof["engineering_stress_mpa"], **proof}
 
     crack = unavailable("Supply condition-matched mode-I K_IC and flaw geometry.")
     if parameters.crack:
@@ -162,15 +199,18 @@ def calculate_aluminum_mechanical(microstructure, parameters):
         else:
             crack = unavailable("The flaw or predicted stress fails the conservative linear-elastic size and yielding screen.")
     return {"state": "estimated", "sample_time_s": sample.time_s, "crss_contributions_mpa": crss,
+            **({"joint_solute_coverage": joint_coverage.model_dump(mode="json")} if joint_coverage else {}),
             "particle_bypass_by_phase_mpa": bypass,
             **({"particle_transformation_by_phase_mpa": transformation} if transformation else {}),
             "grain_boundary_increment_mpa": grain, "initial_flow_stress_mpa": initial,
-            "curve": [engineering(uniform_limit * index / 100) for index in range(101)],
+            "curve": [engineering(uniform_limit * index / 100) for index in range(101)] if uniform_limit else [],
             "calibrated_plastic_strain_range": [0, limit],
             "properties": {"proof_stress": proof_result, "tensile_strength": tensile, "hardness": hardness,
                            "crack_initiation": crack, "elongation_at_break": elongation},
             "assumptions": ["Isotropic FCC aluminum flow with additive matrix terms and a condition-calibrated Voce law.",
-                            "Bypass uses calibrated spacings or the specified theta-prime disk model. Shearing and texture require separate inputs.",
+                            *(["The solute strengthening term superposes the supplied coefficients without explicit solute interactions."]
+                              if joint_coverage else []),
+                            "Particle bypass uses the specified spacing, theta-prime plate or dilute spherical looping model for each population.",
                             "Stress predictions are conditional on the supplied state, calibration, geometry and test conditions."]}
 
 

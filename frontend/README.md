@@ -8,6 +8,7 @@ The FastAPI server serves `index.html`, native JavaScript from `src/js/`, CSS fr
 result inspection. `optimization.js` manages the Create alloy and Optimize
 alloy setup forms; optimization itself is not implemented.
 `phase-simulation.js` runs their shared equilibrium jobs and displays property
-coverage. `mechanical.js` implements tensile uploads, analysis jobs, and trace
-inspection, but its screen has no current navigation entry. `materials-settings.js` handles Materials Project key controls.
+coverage. The **Mechanical properties** screen offers tensile uploads and trace
+inspection, FCC matrix strengthening and reported-strength lookup.
+`materials-settings.js` handles Materials Project key controls.
 See the [interface guide](../docs/ui-ux.md) for screen behavior and font sources.

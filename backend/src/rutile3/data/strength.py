@@ -2,6 +2,7 @@
 import csv
 from io import BytesIO, StringIO
 import re
+from math import isfinite
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -64,10 +65,42 @@ def strength_rows(raw, family, condition):
             if " ".join(row["Processing"].split()) != AL_CONDITIONS[condition]:
                 continue
             yield ([row[element.title()] for element in AL_ELEMENTS], 100,
-                   row["Yield Strength (MPa)"], row["Tensile Strength (MPa)"], str(number))
+                   row["Yield Strength (MPa)"], row["Tensile Strength (MPa)"], str(number),
+                   None, row["Processing"].strip())
         return
     prefix = SOURCES["FE"]["conditions"][condition].lower()
     for row in _steel_rows(raw):
         description = row.get("C", "")
         if re.match(rf"^{prefix}\b", description, re.I) and not FE_EXCLUDED.search(description):
-            yield ([row.get(column) for column in FE_COLUMNS], 1, row.get("AA"), row.get("Z"), row.get("A"))
+            yield ([row.get(column) for column in FE_COLUMNS], 1, row.get("AA"), row.get("Z"), row.get("A"),
+                   row.get("B"), description)
+
+
+def _positive_measurement(value):
+    try:
+        value = float(value)
+    except (ValueError, TypeError):
+        return None
+    return value if isfinite(value) and value > 0 else None
+
+
+def matching_strength_records(rows, elements, family, additions):
+    records = []
+    for values, scale, yield_value, uts_value, identifier, material, condition in rows:
+        try:
+            amounts = {e: float(v) * scale for e, v in zip(elements, values, strict=True)}
+        except (TypeError, ValueError):
+            continue
+        if (any(not isfinite(v) or v < 0 for v in amounts.values())
+                or abs(sum(amounts.values()) - 100) > .05 or amounts[family] < 50):
+            continue
+        # Only floating-point conversion noise is tolerated in the additions.
+        # The source's reported balance may be rounded; preserve it in the result.
+        if any(abs(v - additions.get(e, 0)) > 1e-9 for e, v in amounts.items() if e != family):
+            continue
+        ys, uts = _positive_measurement(yield_value), _positive_measurement(uts_value)
+        if ys is not None or uts is not None:
+            records.append({"source_record": identifier, "material": material, "processing": condition,
+                            "composition_wt_pct": {e: v for e, v in amounts.items() if v > 0},
+                            "yield_mpa": ys, "uts_mpa": uts})
+    return records

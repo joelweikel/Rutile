@@ -1,0 +1,39 @@
+{
+  "material_condition": "Equiatomic NiCoCr literature benchmark at room temperature using Yin et al. Table 1",
+  "matrix_phase": "FCC",
+  "matrix_atomic_fractions": {"Ni": 0.3333333333333333, "Co": 0.3333333333333333, "Cr": 0.3333333333333333},
+  "temperature_k": 300,
+  "strain_rate_s": 0.0005,
+  "parameter_atomic_fractions": {"Ni": 0.3333333333333333, "Co": 0.3333333333333333, "Cr": 0.3333333333333333},
+  "parameter_temperature_k": 300,
+  "lattice_parameter_angstrom": 3.5632,
+  "misfit_volumes_angstrom3": {"Ni": -0.493, "Co": -0.497, "Cr": 0.990},
+  "cubic_elastic_constants_gpa": {"c11": 252, "c12": 158, "c44": 142},
+  "applicability": {
+    "random_disordered_fcc": "supported",
+    "well_separated_partials": "supported",
+    "random_polycrystal": "supported"
+  },
+  "sources": {
+    "matrix": {
+      "kind": "sourced",
+      "reference": "Yin et al. (2020), exact equiatomic matrix and RT test condition used for the Table 1 model benchmark. https://doi.org/10.1038/s41467-020-16083-1"
+    },
+    "misfit_volumes": {
+      "kind": "assessed",
+      "reference": "Yin et al. (2020), Fig. 2 and associated text. Composition derivatives were fitted to measured atomic volumes around the equiatomic matrix at room temperature. https://doi.org/10.1038/s41467-020-16083-1"
+    },
+    "lattice_parameter": {
+      "kind": "assessed",
+      "reference": "Yin et al. (2020), Fig. 2 and associated text. The value is interpolated to equiatomic composition from room-temperature X-ray diffraction data. https://doi.org/10.1038/s41467-020-16083-1"
+    },
+    "elastic_constants": {
+      "kind": "measured",
+      "reference": "Yin et al. (2020), Table 1 experimental RT column and references 30–31. The benchmark uses their reported experimental constants. https://doi.org/10.1038/s41467-020-16083-1"
+    },
+    "applicability": {
+      "kind": "sourced",
+      "reference": "Yin et al. (2020) support the random-alloy approximation for the benchmark condition. The isotropic polycrystal is the article's assumed basis for tensile conversion. https://doi.org/10.1038/s41467-020-16083-1 . Room-temperature STEM resolved Shockley partial separation in equiatomic CrCoNi. See Fig. 1 in https://doi.org/10.1038/s41467-021-23860-z"
+    }
+  }
+}

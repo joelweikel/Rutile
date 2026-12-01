@@ -57,6 +57,10 @@
           <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-data"/></svg></span>
           <span>Data</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
         </button>
+        <button class="menu-tile glass-button" id="menu-mechanical" data-open="mechanical" type="button">
+          <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-structure"/></svg></span>
+          <span>Mechanical properties</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+        </button>
         <button class="menu-tile glass-button" id="menu-settings" data-open="settings" type="button">
           <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-settings"/></svg></span>
           <span>Settings</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
@@ -120,10 +124,39 @@
       <h1 id="mechanical-heading" tabindex="-1">Mechanical properties</h1>
       <label class="mechanical-mode-label" for="mechanical-mode">Analysis</label>
       <select id="mechanical-mode" class="mechanical-mode">
-        <option value="strength">Estimate strength from composition</option>
         <option value="trace">Analyze a tensile trace</option>
+        <option value="fcc">FCC solid-solution strengthening</option>
+        <option value="strength">Look up reported strength</option>
       </select>
-      <div class="mechanical-layout" id="strength-layout">
+      <div class="mechanical-layout" id="fcc-layout" hidden>
+        <form class="panel mechanical-inputs" id="fcc-form">
+          <h2>FCC matrix</h2>
+          <label for="fcc-record">Condition and material parameters (JSON)</label>
+          <textarea id="fcc-record" rows="12" spellcheck="false" required aria-describedby="fcc-help"></textarea>
+          <p id="fcc-help" class="fine">Use the processed matrix composition, its elastic constants and the atomic misfit volumes at the test temperature.</p>
+          <label for="fcc-benchmark">Published parameter record</label>
+          <select id="fcc-benchmark"><option value="nicocr">NiCoCr · 300 K</option><option value="cocrfenipd">CoCrFeNiPd · 293 K</option></select>
+          <button class="secondary" id="fcc-example" type="button">Load reference</button>
+          <button class="primary" type="submit">Calculate strengthening</button>
+          <p class="status" id="fcc-status" role="status"></p>
+        </form>
+        <section class="panel mechanical-results" id="fcc-result" aria-labelledby="fcc-heading" hidden>
+          <header class="tensile-result-header">
+            <h2 id="fcc-heading" tabindex="-1">Solid-solution contribution</h2>
+            <button class="secondary" id="fcc-export" type="button">Export JSON</button>
+          </header>
+          <p id="fcc-condition"></p>
+          <dl class="tensile-metrics">
+            <div><dt>Critical resolved shear stress</dt><dd id="fcc-crss"></dd></div>
+            <div><dt>Random-polycrystal tensile increment</dt><dd id="fcc-increment"></dd></div>
+          </dl>
+          <ul class="tensile-warnings" id="fcc-gaps"></ul>
+          <p id="fcc-comparison" hidden></p>
+          <p class="fine">Total proof stress, UTS and hardness require the other active strengthening mechanisms and a calibrated flow response.</p>
+          <details><summary>Method and inputs</summary><div id="fcc-method"></div></details>
+        </section>
+      </div>
+      <div class="mechanical-layout" id="strength-layout" hidden>
         <form class="panel mechanical-inputs" id="strength-form">
           <h2>Alloy and condition</h2>
           <label for="strength-family">Base metal</label>
@@ -136,7 +169,7 @@
             <button id="strength-add" class="secondary" type="button">Add element</button>
             <p class="fine" id="strength-balance"></p>
           </fieldset>
-          <button class="primary" id="strength-run" type="submit">Estimate strength</button>
+          <button class="primary" id="strength-run" type="submit">Find source records</button>
           <p class="status" id="strength-status" role="status"></p>
         </form>
         <section class="panel mechanical-results" id="strength-result" aria-labelledby="strength-heading" hidden>
@@ -144,13 +177,11 @@
             <div><h2 id="strength-heading" tabindex="-1"></h2><p class="fine" id="strength-summary"></p></div>
             <button class="secondary" id="strength-export" type="button">Export JSON</button>
           </header>
-          <dl class="tensile-metrics" id="strength-metrics"></dl>
-          <p class="fine" id="strength-validation"></p>
-          <details id="strength-neighbor-details"><summary>Closest reference compositions</summary><ul id="strength-neighbors"></ul></details>
+          <ul id="strength-records"></ul>
           <details><summary>Method and source</summary><div id="strength-provenance"></div></details>
         </section>
       </div>
-      <div class="mechanical-layout" id="trace-layout" hidden>
+      <div class="mechanical-layout" id="trace-layout">
         <form class="panel mechanical-inputs" id="tensile-form">
           <h2>Tensile test</h2>
           <label for="tensile-source">Source</label>
@@ -181,6 +212,17 @@
             <input id="tensile-gauge-initial" type="number" step="any" min="0.01" max="100000" placeholder="Optional">
             <label for="tensile-gauge-final">Reassembled gauge length after fracture (mm)</label>
             <input id="tensile-gauge-final" type="number" step="any" min="0.01" max="100000" placeholder="Optional">
+          </details>
+          <details class="tensile-options">
+            <summary>Vickers calibration</summary>
+            <label for="tensile-vickers-source">Condition-matched calibration source</label>
+            <input id="tensile-vickers-source" maxlength="1200">
+            <label for="tensile-vickers-load">Test force (kgf)</label>
+            <input id="tensile-vickers-load" type="number" step="any" min="0">
+            <label for="tensile-vickers-strain">Representative true plastic strain (fraction)</label>
+            <input id="tensile-vickers-strain" type="number" step="any" min="0" max="1">
+            <label for="tensile-vickers-factor">Constraint factor</label>
+            <input id="tensile-vickers-factor" type="number" step="any" min="0" max="10">
           </details>
           <div class="tensile-actions">
             <button class="primary" id="tensile-run" type="submit">Analyze trace</button>

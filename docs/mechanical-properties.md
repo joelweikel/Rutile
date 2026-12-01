@@ -78,14 +78,66 @@ conditions, chemistries, or routes for testing transfer where relevant.
 Record sources, validity ranges, and uncertainty. If a required mechanism or
 input is missing, identify the affected output and the gap.
 
-The existing **Estimate strength from composition** screen is a
-nearest-neighbor prototype and is unsuitable for new-alloy design. Its
-underlying tables can supply measured yield and UTS benchmarks when the
-material and test conditions can be matched. [Aluminum table](https://data.mendeley.com/datasets/b6br4yk6r3/1) · [Steel table](https://data.mendeley.com/datasets/jmwb9ddd43/1)
+## FCC solid-solution strengthening
+
+Open **Mechanical properties → FCC solid-solution strengthening**. Load the
+NiCoCr or CoCrFeNiPd reference, or supply a JSON record for the processed matrix. The
+calculation estimates the shear stress needed to move an edge dislocation
+through the size fluctuations of a random substitutional FCC solution.
+For an isotropic, randomly textured polycrystal it also reports the
+tensile strengthening increment using a Taylor factor of 3.06.
+The export includes material condition, test rate and temperature, source
+for each physical input, model constants, thermal barrier and applicability gaps.
+[Yin et al., equations 2–3](https://doi.org/10.1038/s41467-020-16083-1)
+
+Use matrix atomic fractions, lattice parameter in Å, cubic elastic constants
+in GPa and a misfit volume in Å³/atom for every matrix species. Each misfit
+is the species' partial atomic volume relative to the mean **at that
+multicomponent composition**. The concentration-weighted misfits must
+sum to zero within rounding. These inputs can capture how a third or fourth
+element changes the volumes and stiffness of the other constituents. Pure-element
+volumes and binary coefficients alone cannot establish those changes.
+The calculation requires evidence for the disordered matrix and dissociated
+dislocation core. Grain boundaries, stored dislocations, precipitates and
+chemical ordering require separate contributions. The implemented thermal
+branch covers stress ratios down to 0.3 and the supported Zener anisotropy
+range is 0.5 < A < 4. [Thermal activation](https://doi.org/10.1016/j.actamat.2016.07.040) · [Anisotropic elasticity](https://doi.org/10.1088/1361-651X/ab60e0)
+
+For equiatomic NiCoCr at 300 K and 0.0005 s⁻¹ the shipped record gives
+64.0 MPa resolved shear stress and a 195.8 MPa random-polycrystal equivalent.
+The published model gives 195 MPa using rounded inputs. An independent
+single-crystal experiment reported 69 ± 3 MPa for slip, about 5 MPa above
+the calculation. This comparison covers one chemistry and loading condition.
+[Published inputs and model result](https://doi.org/10.1038/s41467-020-16083-1) · [Single-crystal tensile tests](https://doi.org/10.1080/21663831.2018.1478331)
+
+For equiatomic CoCrFeNiPd at 293 K and 0.001 s⁻¹ the calculation reproduces
+the published random-matrix tensile increment of 495 MPa. The tensile test
+gave 410 MPa for a specimen with 135 µm grains, an 85 MPa overestimate
+even before adding grain-boundary strengthening. This record uses the authors'
+Vegard-law apparent volumes and quinary DFT stiffness. The experiment found
+local composition fluctuations. Those fluctuations are outside the random-matrix
+model. The UI and exported JSON include the experimental comparison for each
+unmodified reference record. [Model and inputs](https://doi.org/10.1080/21663831.2020.1739156) · [Tensile tests and microscopy](https://doi.org/10.1038/s41586-019-1617-1)
+
+`GET /api/mechanical/fcc-strength/nicocr` and
+`GET /api/mechanical/fcc-strength/cocrfenipd` return the example requests.
+`POST /api/mechanical/fcc-strength` evaluates the supplied record. A
+composition or temperature change requires matching material parameters.
+
+## Look up reported strength
+
+**Mechanical properties → Look up reported strength** returns individual
+source rows for the requested additions in wt% and processing class when
+the pinned Al or steel table is installed. Each row retains its identifier,
+reported chemistry and available yield and UTS values. No match leaves
+the result unavailable. Different products and test conditions can share
+a processing label. The existing `POST /api/mechanical/strength` route now
+returns `references` and leaves `strength_mpa` null.
+[Aluminum table](https://data.mendeley.com/datasets/b6br4yk6r3/1) · [Steel table](https://data.mendeley.com/datasets/jmwb9ddd43/1)
 
 ## Analyze a tensile trace
 
-The backend API and frontend implementation exist, but the current application has no navigation control that opens this screen. Access through the browser is therefore not currently exposed.
+Open **Mechanical properties → Analyze a tensile trace** from the main menu.
 
 The tensile-analysis API accepts a locally available reference specimen or a
 single monotonic uniaxial tensile trace. The local reference
@@ -114,9 +166,9 @@ strain. True plastic strain is log(1 + engineering strain) minus true stress
 divided by Young’s modulus. The Voce saturation law is fit in the uniform plastic
 range. The result includes its parameters, stress RMSE and fit range. Fitted UTS
 is available when modeled engineering stress peaks inside that range.
-Approximate Vickers hardness uses three times the fitted true flow stress at
-0.08 true plastic strain divided by 9.80665, within the fit range. This conversion
-needs comparison with condition-matched indentation measurements. The fit and
+Vickers hardness requires a source, test force in kgf, representative
+true plastic strain within the fitted interval and a condition-matched
+constraint factor. Without these the trace still supplies its tensile metrics. The fit and
 its residual describe the supplied test. Grain evolution and fracture require
 additional models and data.
 [Voce hardening](https://www.sandia.gov/files/sierra/SM_LAME_5_28/main/models/j2_plasticity.html)
@@ -136,10 +188,32 @@ and the gauge length measured after reassembling the fractured pieces.
 Connect a precipitation result or imported Microstructure to **Aluminum
 Mechanical Properties**. Use a process- and test-matched calibration and set
 the validity ranges in the downloadable record. Each present particle population
-requires a calibrated bypass spacing and coefficient. For measured or modeled
+requires a supported obstacle model. For measured or modeled
 θ′ disks in binary Al–Cu, set its obstacle `model` to `theta_prime_plate` and
 supply the sphere-equivalent radius, disk diameter-to-thickness ratio and volume
 fraction in the microstructure. [Plate bypass model, equation 9](https://arxiv.org/abs/1804.09634)
+
+For a dilute dispersion of spheres with documented dislocation looping, use
+`spherical_orowan`. It takes the population's 3D mean radius and volume
+fraction, the matrix shear modulus, Burgers vector and Poisson's ratio.
+`spherical_orowan_scope` carries the evidence source, applicability, confirmation
+of random dilute dispersion and glide looping, the orientation, and inclusive
+radius (m), volume-fraction, temperature (K) and strain-rate (s⁻¹) ranges.
+The equation supplies a shear increment; the flow model applies the Taylor
+factor once. The implemented spherical spacing approximation is limited to
+the published dilute range, up to 0.75 vol% for a population. Shearable particles, mixed cutting and looping near peak aging,
+and high-temperature climb require separate evidence and models.
+The observed transition radius in Al–Sc is specific to that system.
+[Seidman et al., equations 5–6 and TEM observations](https://doi.org/10.1016/S1359-6454(02)00201-X)
+
+For two or more solutes the flow calibration must also provide
+`flow.validity.joint_solute_coverage`. Each entry identifies a source, the
+covered `solute_mole_fraction` interval for **each** active solute and a
+`total_solute_mole_fraction` interval. Equal lower and upper bounds specify
+a single measured matrix chemistry. The source must support the combination
+and its processing history. Separate binary maxima cannot establish this
+coverage. The solute term still uses Labusch superposition, so a regime
+controlled by co-clusters needs a cluster mechanism. [Al–Mg–Si co-cluster strengthening](https://www.sciencedirect.com/science/article/pii/S1359645412002881)
 
 The node calculates a necking-limited or pre-necking-rupture-limited tensile
 peak from the calibrated response. Optional inputs add a sourced,
@@ -148,3 +222,21 @@ tail to the Voce law. If the response is still rising at the calibration limit,
 the node reports the endpoint separately. With an independently determined mode-I
 toughness and specified flaw geometry it also estimates critical remote stress
 for crack initiation. [Aluminum coverage and validation](aluminum-family-modeling.md)
+
+## Where additional validation would improve predictions
+
+- **Proof stress and UTS.** The local 6061-T651 archive contains complete
+  uniaxial traces across nine lots and six temperatures. Hold out whole lots
+  and temperatures when testing a transferable hardening model. Fitting a
+  separate Voce law to each held-out trace only tests curve characterization.
+  [Shields tensile archive](https://doi.org/10.17632/rd6jm9tyb6.1)
+- **Aging and hardness.** EN AW-2618A has tensile tests, measured elastic
+  moduli, S-phase radii and Brinell hardness series. Match the starting
+  temper and the complete aging schedule before combining these sources.
+  Brinell measurements need a Brinell indentation model. For the Vickers
+  branch, reserve independent measurements at the calibration load.
+  [Tensile data](https://zenodo.org/records/10377164) · [Particle radii](https://zenodo.org/records/7625259) · [Brinell data](https://zenodo.org/records/6787085)
+- **Cast aluminum UTS.** Matched A356 experiments found a stronger dependence
+  of UTS and elongation on microporosity than of yield stress. A cast-alloy
+  peak-load prediction needs defect-sensitive failure inputs and specimen
+  geometry when damage precedes diffuse necking. [A356 casting study](https://www.sciencedirect.com/science/article/pii/S0921509307002158)

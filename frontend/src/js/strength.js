@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const names = {AL: 'Aluminum', FE: 'Iron / steel'};
 const number = value => value.toLocaleString(undefined, {maximumFractionDigits: 2});
-const mpa = value => `${Math.round(value).toLocaleString()} MPa`;
+const mpa = value => value == null ? 'unreported' : `${number(value)} MPa`;
 const symbol = element => element[0] + element.slice(1).toLowerCase();
 
 export function initStrength(api) {
@@ -33,6 +33,7 @@ export function initStrength(api) {
   }
 
   function addRow(focus = false) {
+    output.hidden = true;
     const row = document.createElement('div'), select = document.createElement('select');
     const input = document.createElement('input'), remove = document.createElement('button');
     const index = ++nextRow;
@@ -53,6 +54,7 @@ export function initStrength(api) {
     remove.textContent = '×';
     remove.addEventListener('click', () => {
       row.remove();
+      output.hidden = true;
       refreshRows();
       add.focus();
     });
@@ -80,7 +82,7 @@ export function initStrength(api) {
       families = new Map(data.families.map(value => [value.id, value]));
       family.replaceChildren(...data.families.map(value => new Option(names[value.id], value.id)));
       updateFamily();
-      message(families.size ? '' : 'Strength screening needs the local aluminum or steel reference table.');
+      message(families.size ? '' : 'Lookup requires the local aluminum or steel reference table.');
     } catch (error) {
       message(error.message, true);
     } finally {
@@ -89,31 +91,15 @@ export function initStrength(api) {
   }
 
   function render(value) {
-    const {validation, strength_mpa: strength} = value;
     const chemistry = Object.entries(value.composition_wt_pct)
       .map(([element, amount]) => `${symbol(element)} ${amount.toLocaleString(undefined, {maximumFractionDigits: 6})}`)
       .join(', ');
-    $('strength-heading').textContent = strength ? 'Strength estimates' : 'Outside data coverage';
+    $('strength-heading').textContent = value.references.length ? 'Reported strength' : 'No matching source records';
     $('strength-summary').textContent = `${value.condition} · ${chemistry} wt%`;
-    $('strength-metrics').replaceChildren(...(strength ? [['yield', 'Yield strength'], ['uts', 'Ultimate tensile strength']].map(([key, label]) => {
-      const card = document.createElement('div'), term = document.createElement('dt'), desc = document.createElement('dd');
-      const note = document.createElement('small');
-      term.textContent = label;
-      desc.textContent = mpa(strength[key]);
-      note.textContent = `90th-percentile held-out error · ${mpa(validation.p90_absolute_error_mpa[key])}`;
-      desc.append(note);
-      card.append(term, desc);
-      return card;
-    }) : []));
-    $('strength-validation').textContent = [
-      ...value.warnings,
-      `Held-out validation covered ${validation.covered_compositions} of ${validation.compositions} distinct compositions. Mean absolute error ${mpa(validation.mae_mpa.yield)} for yield and ${mpa(validation.mae_mpa.uts)} for UTS.`
-    ].join(' ');
-    $('strength-neighbors').replaceChildren(...value.neighbors.map(neighbor => {
+    $('strength-records').replaceChildren(...value.references.map(record => {
       const row = document.createElement('li');
-      const chem = Object.entries(neighbor.composition_wt_pct).filter(([element]) => element !== value.family)
-        .map(([element, amount]) => `${symbol(element)} ${number(amount)}`).join(', ');
-      row.textContent = `${chem || symbol(value.family)} wt% · yield ${number(neighbor.yield_mpa)} MPa · UTS ${number(neighbor.uts_mpa)} MPa`;
+      row.textContent = [record.material, record.processing, `record ${record.source_record}`,
+        `yield ${mpa(record.yield_mpa)}`, `UTS ${mpa(record.uts_mpa)}`].filter(Boolean).join(' · ');
       return row;
     }));
     const link = document.createElement('a');
@@ -135,10 +121,7 @@ export function initStrength(api) {
     }
   }
 
-  mode.addEventListener('change', () => {
-    $('strength-layout').hidden = mode.value !== 'strength';
-    $('trace-layout').hidden = mode.value !== 'trace';
-  });
+  form.addEventListener('input', () => { output.hidden = true; });
   family.addEventListener('change', updateFamily);
   additions.addEventListener('input', refreshRows);
   add.addEventListener('click', () => addRow(true));
@@ -154,7 +137,7 @@ export function initStrength(api) {
     busy = true;
     for (const control of form.elements) control.disabled = true;
     output.hidden = true;
-    message('Estimating strength…');
+    message('Finding source records…');
     try {
       result = await api('/api/mechanical/strength', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({family: family.value, condition: condition.value, additions_wt_pct: composition})});
