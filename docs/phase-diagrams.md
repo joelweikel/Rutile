@@ -170,9 +170,10 @@ missed, and its compositions are exported.
 
 ## Included Al–Cu example
 
-Open **Generate phase diagrams** and upload
-[AlCu-21Kro.tdb](../examples/AlCu-21Kro.tdb) under **Thermodynamic file**.
-Rutile selects Al and Cu from this binary file. Use **Auto** to estimate the
+Open **Phase Diagrams**, select **Import**, and import
+[AlCu-21Kro.tdb](../examples/AlCu-21Kro.tdb). Rutile selects Al–Cu.
+Select `AlCu-21Kro.tdb` in the assessment menu if another version is preferred.
+Use **Auto** to estimate the
 temperature range or enter limits in kelvin with **Manual**. Run the calculation
 and use the plot inspector to check phase amounts and compositions at a point.
 [Assessment attribution and license](../examples/README.md#alcu)
@@ -180,7 +181,7 @@ and use the plot inspector to check phase amounts and compositions at a point.
 ## Included Re–W example
 
 Upload the included [ReW-00Liu-LB.tdb](../examples/ReW-00Liu-LB.tdb),
-choose Re and W, and use Auto temperatures, 101,325 Pa, and Detailed
+choose Re–W, and use Auto temperatures, 101,325 Pa, and Detailed
 quality. A checked run resolved 300–3,725 K. For the README screenshot, Manual
 limits of 300–4,000 K were used instead. These are examples, not universal limits.
 This is a useful display example for phase-fraction shading and liquid/solid
@@ -192,9 +193,10 @@ the assessment's applicability. The included file is an unmodified copy; see
 
 The current diagram is a binary equilibrium temperature–composition section at
 fixed pressure. Inputs use K and Pa; the horizontal axis shows atomic percent of
-the second selected element. Solver compositions and phase amounts are mole
-fractions. Unselected elements are excluded. The UI accepts an uploaded database
-and manual element selection; it does not establish assessment suitability.
+the second element in the plotted relationship. Solver compositions and phase
+amounts are mole fractions. The selected relationship determines the active
+elements, and the selected assessment determines the solver model. Source
+coverage and suitability remain specific to the requested conditions.
 
 `POST /api/diagrams` accepts `temperature_mode: "auto"` or `"manual"`. Manual is
 the API default for compatibility; its `temperature_min` and `temperature_max`

@@ -7,12 +7,13 @@ validation or evidence that the selected assessment applies.
 
 ## Phase diagrams
 
-The phase-diagram screen uploads one thermodynamic file and maps a binary
-system at fixed pressure. It supports automatic or manual temperature limits,
+The phase-diagram screen maps a cataloged binary relationship at fixed
+pressure. It uses the preferred assessment by default and can open saved
+binary results from Data. It supports automatic or manual temperature limits,
 live partial previews, cancellation, independent sample checks, interactive
 inspection, and JSON export. Unresolved equilibria, unverified regions and
 disagreements are reported separately. Published alloy-diagram validation is
-still outstanding. There is no diagram saved-run browser or result import.
+still outstanding.
 [Methods and limits](phase-diagrams.md)
 
 ## Alloy Studio
@@ -23,6 +24,7 @@ The native node editor runs connected calculations in separate jobs. It offers:
 | --- | --- | --- |
 | Composition, Processing Schedule and file inputs | Fixed composition in mass or atomic basis, ordered thermal events, and thermodynamic, mobility and physical-data selections. | Source element lists do not establish assessed interaction coverage or compatibility. |
 | Equilibrium Along Schedule | Material-point equilibrium at thermal setpoints, including an optional fully liquid melt and sampled equilibrium cooling. | An equilibrium cooling or quench result is not a kinetic solidification or quench prediction. |
+| Binary Phase Diagram | Maps a connected two-element system at fixed pressure and saves the result to Data. | The map covers the full binary composition axis using the connected assessment. |
 | Composition Optimizer | Samples one addition, refines around competitive local optima, and streams the objective vs composition. Supports density or final equilibrium phase fraction, with an optional disordered FCC limit. | Rankings cover feasible candidates with complete estimates. Best Composition can drive a downstream input. |
 | Phase Assignment and Phase Viewer | Inspect phase amounts and compositions and attach screened references or local phase properties. Optional research can find missing density and elasticity evidence. | Identity and property applicability are separate; some phases lack usable properties. |
 | Density and Elasticity | Phase-aware density and isotropic elastic estimates where required source data are available; optional user-supplied porosity. | Missing phase volumes or stiffness can prevent a full-alloy result. Solute, temperature, texture and porosity model coverage is limited. |
@@ -51,10 +53,8 @@ can submit an equilibrium phase simulation using the specified composition or,
 in Optimize alloy, a nominal composition. Optimize alloy does not run an optimizer or evaluate the entered objectives and property limits.
 [Processing](processing.md)
 
-**Mechanical properties** on the main menu offers measured tensile-curve
-analysis, a multicomponent FCC solid-solution contribution, and lookup of
-reported strength for matching additions and processing class in local Al
-and steel tables. [Mechanical methods and benchmarks](mechanical-properties.md)
+The standalone Mechanical properties screen is hidden from the main menu.
+[Mechanical methods and benchmarks](mechanical-properties.md)
 
 ## Sources, results and portability
 
@@ -69,8 +69,8 @@ The browser stores the last Alloy Studio graph and references to local
 completed jobs. The `.rutile` export contains the workflow definition, not
 the calculation results or uploaded thermodynamic, mobility, and physical-data files. On another installation,
 use the same available sources or reselect the custom files and rerun. Result
-JSON can be exported separately; there is no general result reimport or
-saved-run browser. Interrupted jobs do not resume after server shutdown.
+JSON can be exported separately. The Data catalog stores reusable binary
+diagrams. Interrupted jobs do not resume after server shutdown.
 [Interface guide](ui-ux.md#alloy-studio-workflows)
 
 Independent checks and documented synthetic tests establish selected numerical

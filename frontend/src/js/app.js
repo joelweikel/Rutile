@@ -1,23 +1,71 @@
-import {createPhasePlot} from './phase-plot.js?v=3';
+import {studioApi as api, studioPost} from './api.js';
+import {createPhasePlot} from './phase-plot.js';
+import {elementSymbol as symbol, systemKey, systemLabel, thermodynamicLibrary} from './thermodynamic-library.js';
+import {periodicTable} from './periodic-table.js';
 const $ = id => document.getElementById(id);
 const phasePlot = createPhasePlot();
 let previewRevision = 0, startedAt = 0;
 let cancelRequested = false;
 let diagram = null, job = null;
-const symbol = value => value[0] + value.slice(1).toLowerCase();
 const format = (v,d=1) => Number.isFinite(v) ? v.toLocaleString(undefined,{maximumFractionDigits:d}) : 'Not available';
 function html(tag,cls,text=''){const n=document.createElement(tag);if(cls)n.className=cls;n.textContent=text;return n;}
-async function api(path,options={}){const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers}});const data=await response.json();if(!response.ok){const detail=typeof data.detail==='string'?data.detail:JSON.stringify(data.detail);throw new Error(detail||'The request failed.');}return data;}
 function status(message, error = false, target = $('status')) {
   target.textContent = message;
   target.classList.toggle('error', error);
 }
-const uploadInput = $('upload');
-const uploadStatus = (message, error = false) => status(message, error, $('upload-status'));
-const elementSelects = [$('component-a'), $('component-b')];
-let uploadedDatabase = null;
-let pendingUpload = null;
+const search = $('diagram-search'), systems = $('diagram-system'), assessments = $('diagram-assessment');
+let selectedSystem = '', override = '', displayedSystem = '', displayedVersion = '', loadRevision = 0;
+let binaries = [];
 let busy = false;
+const elementPicker = $('diagram-element-picker'), elementDialog = $('diagram-elements');
+const picked = new Set();
+const colorTable = periodicTable($('diagram-periodic'), element => {
+  if (!picked.delete(element)) {
+    if (picked.size === 2) picked.clear();
+    picked.add(element);
+  }
+  applyElementSelection();
+});
+
+function renderElementPicker() {
+  const counts = new Map();
+  for (const row of binaries) {
+    if ([...picked].every(element => row.components.includes(element))) {
+      for (const element of row.components) counts.set(element, (counts.get(element) || 0) + 1);
+    }
+  }
+  colorTable(counts, picked);
+  $('diagram-elements-selection').textContent = picked.size ? systemLabel([...picked]) : '';
+  $('diagram-elements-clear').disabled = !picked.size;
+}
+
+function applyElementSelection() {
+  const components = [...picked];
+  const match = components.length === 2 && binaries.find(row => row.id === systemKey(components));
+  search.value = systemLabel(components);
+  selectedSystem = match ? match.id : '';
+  override = '';
+  updateRelationships();
+  renderElementPicker();
+  if (match) elementDialog.close();
+}
+
+elementPicker.addEventListener('click', () => {
+  picked.clear();
+  for (const element of search.value.toUpperCase().split(/[\s–-]+/)) {
+    if (/^[A-Z]{1,2}$/.test(element) && picked.size < 2) picked.add(element);
+  }
+  renderElementPicker();
+  elementDialog.showModal();
+});
+$('diagram-elements-clear').addEventListener('click', () => {
+  picked.clear();
+  applyElementSelection();
+  $('diagram-periodic').querySelector('[tabindex="0"]').focus();
+});
+$('diagram-elements-close').addEventListener('click', () => elementDialog.close());
+elementDialog.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
+elementDialog.addEventListener('close', () => elementPicker.focus());
 
 function showStageProgress(state = {}) {
   const order = ['temperature', 'seeding', 'mapping', 'validation'];
@@ -45,9 +93,9 @@ function calculationSettings() {
   const auto = $('temperature-mode').value === 'auto';
   $('temperature-help').hidden = !auto;
   return {
-    components: elementSelects.map(select => select.value),
-    database_id: uploadedDatabase.id,
-    uncertainty_note: 'Exploratory calculation using the uploaded file. Assessment coverage may be unverified.',
+    components: thermodynamicLibrary.snapshot.relationships.get(systems.value).components,
+    database_id: thermodynamicLibrary.snapshot.assessments.get(assessments.value).file_id,
+    uncertainty_note: 'Exploratory calculation with the selected assessment. Documented coverage may be incomplete.',
     temperature_mode: auto ? 'auto' : 'manual',
     temperature_min: auto ? 300 : Number($('tmin').value), temperature_max: auto ? 1200 : Number($('tmax').value),
     pressure: Number($('pressure').value), composition_points: nx, temperature_points: nt,
@@ -58,9 +106,14 @@ function calculationSettings() {
 }
 
 function updateControls() {
-  const [a, b] = elementSelects.map(select => select.value);
-  for (const select of elementSelects) select.disabled = busy || !uploadedDatabase;
-  $('calculate').disabled = busy || !uploadedDatabase || !a || !b || a === b;
+  const saved = assessments.value.startsWith('diagram:');
+  search.disabled = busy || !binaries.length;
+  elementPicker.disabled = search.disabled;
+  systems.disabled = busy || systems.options.length <= 1;
+  assessments.disabled = busy || !systems.value;
+  $('calculate').disabled = busy || !assessments.value || saved;
+  $('calculate').hidden = saved;
+  $('calculation-settings').hidden = saved;
   const auto = $('temperature-mode').value === 'auto';
   $('manual-temperatures').hidden = auto;
   $('tmin').disabled = busy || auto;
@@ -68,14 +121,93 @@ function updateControls() {
 }
 $('temperature-mode').addEventListener('change', updateControls);
 
-for (const select of elementSelects) {
-  select.addEventListener('change', () => {
-    updateControls();
-    const [a, b] = elementSelects.map(control => control.value);
-    if (a && a === b) status('Choose two different elements.', true);
-    else if (a && b) status('');
-    else status('Choose two elements from the uploaded file.');
-  });
+function resetDisplay() {
+  diagram = null;
+  phasePlot.reset();
+  $('workspace').dataset.stage = 'setup';
+  $('diagram-panel').hidden = true;
+  $('inspector').hidden = true;
+  $('export').disabled = true;
+}
+
+function updateRelationships() {
+  if (busy) return;
+  const library = thermodynamicLibrary.snapshot;
+  const terms = search.value.toLowerCase().split(/[\s–-]+/).filter(Boolean);
+  const filtered = binaries.filter(row => row.id === selectedSystem ||
+    terms.every(term => row.components.some(element => element.toLowerCase().startsWith(term))));
+  const placeholder = !binaries.length ? 'Import a thermodynamic file' :
+    filtered.length ? 'Choose a relationship' : 'No matching relationships';
+  systems.replaceChildren(new Option(placeholder, ''),
+    ...filtered.map(row => new Option(systemLabel(row.components), row.id)));
+  const row = library.relationships.get(selectedSystem);
+  systems.value = row ? selectedSystem : '';
+  const versions = row ? [
+    ...row.assessments.map(item => [item.id, library.assessments.get(item.id).label]),
+    ...row.diagrams.map(item => [item.id, [item.label, item.source_name, item.temperature_min && item.temperature_max
+      ? `${format(item.temperature_min)}–${format(item.temperature_max)} K` : ''].filter(Boolean).join(' · ')]),
+  ] : [];
+  versions.sort(([id], [other]) => Number(other === row.preferred_id) - Number(id === row.preferred_id));
+  assessments.replaceChildren(...(versions.length ? versions.map(([id, name]) =>
+    new Option(`${name}${id === row.preferred_id ? ' · Preferred' : ''}`, id)) : [new Option('Choose a relationship first', '')]));
+  assessments.value = versions.some(([id]) => id === override) ? override : row?.preferred_id || '';
+  updateControls();
+  if (displayedSystem === systems.value && displayedVersion === assessments.value) return;
+  displayedSystem = systems.value;
+  displayedVersion = assessments.value;
+  const request = ++loadRevision;
+  resetDisplay();
+  status('');
+  if (displayedVersion.startsWith('diagram:')) {
+    status('Opening saved diagram…');
+    void api(`/api/library/diagrams/${displayedVersion.slice(8)}`).then(value => {
+      if (request !== loadRevision) return;
+      showResult(value);
+    }).catch(error => { if (request === loadRevision) status(error.message, true); });
+  }
+}
+
+thermodynamicLibrary.subscribe(library => {
+  binaries = [...library.relationships.values()].filter(row => row.components.length === 2);
+  updateRelationships();
+  if (elementDialog.open) renderElementPicker();
+});
+search.addEventListener('input', updateRelationships);
+systems.addEventListener('change', () => {
+  selectedSystem = systems.value;
+  override = '';
+  updateRelationships();
+});
+assessments.addEventListener('change', () => {
+  const preferred = thermodynamicLibrary.snapshot.relationships.get(selectedSystem)?.preferred_id;
+  override = assessments.value === preferred ? '' : assessments.value;
+  updateRelationships();
+});
+
+export function openPhaseDiagrams(selection) {
+  if (selection) {
+    selectedSystem = selection.system;
+    override = selection.option || '';
+    search.value = '';
+  }
+  updateRelationships();
+  void thermodynamicLibrary.open().catch(error => status(error.message, true));
+}
+
+export function initDiagramImport(bindImport) {
+  bindImport($('screen-diagrams'), $('diagram-import'), (imported, message) => {
+    const first = imported.flatMap(({value}) => Object.keys(value.relationships || {}))
+      .find(key => key.split('-').length === 2);
+    if (first) {
+      selectedSystem = first;
+      override = '';
+      search.value = '';
+      updateRelationships();
+    }
+    if (!assessments.value.startsWith('diagram:')) {
+      status(imported.length && !first ? 'Imported. No supported binary relationship was detected.' : message);
+    }
+  }, true);
 }
 
 $('diagram-form').addEventListener('invalid', event => {
@@ -83,74 +215,14 @@ $('diagram-form').addEventListener('invalid', event => {
   if (settings) settings.open = true;
 }, true);
 
-uploadInput.addEventListener('change', async () => {
-  pendingUpload?.abort();
-  pendingUpload = null;
-  const file = uploadInput.files[0];
-  uploadedDatabase = null;
-  diagram = null; phasePlot.reset();
-  $('workspace').dataset.stage = 'setup';
-  $('diagram-panel').hidden = true; $('inspector').hidden = true;
-  $('export').disabled = true;
-  for (const select of elementSelects) select.replaceChildren(new Option('Upload a file first', ''));
-  status('');
-  updateControls();
-  if (!file) {
-    uploadStatus('Upload a .tdb or .tbd file to begin.');
-    return;
-  }
-  const controller = new AbortController();
-  const {signal} = controller;
-  pendingUpload = controller;
-  const timeout = setTimeout(() => {
-    controller.abort(new Error('Loading timed out. Choose the file again to retry.'));
-  }, 60_000);
-  uploadStatus(`Reading ${file.name}…`);
-  try {
-    if (!/\.(tdb|tbd)$/i.test(file.name)) throw new Error('Choose a .tdb or .tbd file.');
-    if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file no larger than 10 MB.');
-    const content = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('The file could not be read.'));
-      reader.onload = () => resolve(reader.result.split(',')[1]);
-      reader.onabort = () => reject(signal.reason);
-      signal.addEventListener('abort', () => reader.abort(), {once: true});
-      reader.readAsDataURL(file);
-    });
-    const database = await api('/api/databases', {
-      method: 'POST', body: JSON.stringify({filename: file.name, content, encoding: 'base64'}), signal
-    });
-    if (pendingUpload !== controller) return;
-    if (database.parse_error) throw new Error('Could not read this thermodynamic file: ' + database.parse_error);
-    if (!database.capabilities.includes('thermodynamic')) throw new Error('This file has no Gibbs-energy data.');
-    const elements = database.elements.filter(element => /^[A-Z]{1,2}$/.test(element));
-    if (elements.length < 2) throw new Error('This file must contain at least two elements.');
-    uploadedDatabase = database;
-    for (const [index, select] of elementSelects.entries()) {
-      select.replaceChildren(new Option('Select an element', ''),
-        ...elements.map(element => new Option(symbol(element), element)));
-      if (elements.length === 2) select.value = elements[index];
-    }
-    uploadStatus(elements.length === 2 ? '' : `Choose two of its ${elements.length} elements.`);
-  } catch (error) {
-    if (pendingUpload !== controller) return;
-    uploadInput.value = '';
-    uploadStatus(error.message, true);
-  } finally {
-    clearTimeout(timeout);
-    if (pendingUpload === controller) {
-      pendingUpload = null;
-      updateControls();
-    }
-  }
-});
-
 function setBusy(value) {
   busy = value;
   for (const control of $('diagram-form').elements) control.disabled = value;
   $('cancel').disabled = false;
   $('cancel').hidden = !value;
-  updateControls();
+  $('diagram-import').disabled = value;
+  if (value) updateControls();
+  else updateRelationships();
 }
 
 $('diagram-form').addEventListener('submit', async event => {
@@ -194,7 +266,7 @@ $('diagram-form').addEventListener('submit', async event => {
   $('empty').textContent = 'Waiting for the first boundary preview.';
   status('');
   try {
-    job = (await api('/api/diagrams', {method: 'POST', body: JSON.stringify(settings)})).id;
+    job = (await studioPost('/api/diagrams', settings)).id;
     if (cancelRequested) await api(`/api/jobs/${job}`, {method:'DELETE'});
     poll();
   } catch (error) {
@@ -241,25 +313,7 @@ async function poll() {
     if (state.state === 'completed') {
       const result = await api(`/api/jobs/${current}/result`);
       if (current !== job) return;
-      diagram = result;
-      phasePlot.render(diagram);
-      $('calculation-live').hidden = true;
-      $('inspector').hidden = false;
-      $('workspace').dataset.stage = 'complete';
-      $('diagram-panel').setAttribute('aria-busy','false');
-      $('export').disabled = false;
-      $('system-title').textContent = `${diagram.settings.components.map(symbol).join(' — ')} equilibrium`;
-      showConditions(diagram.settings);
-      $('warning-content').replaceChildren();
-      for (const warning of diagram.warnings) $('warning-content').append(html('p','',warning));
-      $('warning-count').textContent = diagram.warnings.length;
-      $('warnings').hidden = !diagram.warnings.length;
-      $('provenance').hidden = false;
-      $('provenance-content').replaceChildren();
-      for (const [name,value] of Object.entries({...diagram.provenance, boundary_mapping:diagram.boundaries.method, mapping_notes:diagram.boundaries.notes, fallback_reason:diagram.boundaries.fallback_reason, validation:diagram.validation})) {
-        if (value !== undefined) $('provenance-content').append(html('p','',`${name.replaceAll('_',' ')}: ${typeof value==='object'?JSON.stringify(value):value}`));
-      }
-      status('');
+      showResult(result);
     } else {
       const message=state.state === 'failed' ? state.error : 'Calculation cancelled.';
       status(message,state.state === 'failed');
@@ -272,6 +326,30 @@ async function poll() {
     status(`Connection interrupted: ${error.message}. Retrying…`, true);
     setTimeout(poll, 2000);
   }
+}
+function showResult(value) {
+  phasePlot.render(value);
+  diagram = value;
+  $('calculation-live').hidden = true;
+  $('diagram-panel').hidden = false;
+  $('inspector').hidden = false;
+  $('workspace').dataset.stage = 'complete';
+  $('diagram-panel').setAttribute('aria-busy', 'false');
+  $('export').disabled = false;
+  $('system-title').textContent = `${diagram.settings.components.map(symbol).join(' — ')} equilibrium`;
+  showConditions(diagram.settings);
+  const warnings = Array.isArray(diagram.warnings) ? diagram.warnings : [];
+  $('warning-content').replaceChildren(...warnings.map(warning => html('p', '', warning)));
+  $('warning-count').textContent = warnings.length;
+  $('warnings').hidden = !warnings.length;
+  $('provenance').hidden = false;
+  $('provenance-content').replaceChildren();
+  const {method, notes, fallback_reason} = diagram.boundaries;
+  for (const [key, detail] of Object.entries({...diagram.provenance, boundary_mapping: method,
+    mapping_notes: notes, fallback_reason, validation: diagram.validation})) {
+    if (detail !== undefined) $('provenance-content').append(html('p', '', `${key.replaceAll('_', ' ')}: ${typeof detail === 'object' ? JSON.stringify(detail) : detail}`));
+  }
+  status('');
 }
 function showConditions(settings) {
   $('plot-note').textContent = `${format(settings.pressure/1000,3)} kPa`;
@@ -290,6 +368,4 @@ $('export').addEventListener('click',()=> {
   const url=URL.createObjectURL(new Blob([JSON.stringify(diagram,null,2)],{type:'application/json'})),link=document.createElement('a');
   link.href=url;link.download=`rutile-${diagram.settings.components.join('-')}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
-uploadInput.disabled = false;
-uploadStatus('Upload a .tdb or .tbd file to begin.');
 updateControls();

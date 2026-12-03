@@ -10,13 +10,14 @@ from threading import Event, Lock, Thread
 from tempfile import NamedTemporaryFile
 import warnings
 
+from rutile3.engines.matcalc import convert
 from rutile3.engines.tdb import describe
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 WORKSPACE = Path(os.environ.get("RUTILE_WORKSPACE", PROJECT_ROOT / "workspace")).resolve()
 BUNDLED_SOURCE_ROOT = PROJECT_ROOT / "data" / "matcalc"
 SOURCE_ROOT = Path(os.environ.get("RUTILE_DATABASE_ROOT", BUNDLED_SOURCE_ROOT))
-PARSER = f"pycalphad {version('pycalphad')} / catalog 2"
+PARSER = f"pycalphad {version('pycalphad')} / catalog 3"
 SUFFIXES = {".tdb", ".tbd"}
 SUPPORTING_SUFFIXES = {".ddb": "mobility", ".pdb": "physical"}
 SCHEMA = """
@@ -40,6 +41,16 @@ CREATE TABLE IF NOT EXISTS evidence (
     id TEXT, system TEXT, capability TEXT, metadata TEXT NOT NULL,
     PRIMARY KEY (id, system, capability)
 );
+CREATE INDEX IF NOT EXISTS available_locations ON locations (id) WHERE available=1;
+CREATE TABLE IF NOT EXISTS thermodynamic_assessments (id TEXT PRIMARY KEY, file_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assessment_relationships (
+    id TEXT NOT NULL, system TEXT NOT NULL, coverage TEXT NOT NULL, PRIMARY KEY (id, system)
+);
+CREATE INDEX IF NOT EXISTS relationships_by_system ON assessment_relationships (system, id);
+CREATE TABLE IF NOT EXISTS binary_diagrams (
+    id TEXT PRIMARY KEY, system TEXT NOT NULL, metadata TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS diagrams_by_system ON binary_diagrams (system);
 """
 
 
@@ -49,6 +60,14 @@ def checksum(raw):
 
 def system_key(components):
     return "-".join(sorted(components))
+
+
+def seed_relationship_preference(db, system, option, *, assessment=False):
+    db.execute("INSERT OR IGNORE INTO preferences VALUES ('relationship-default', ?, 'thermodynamic', ?)",
+               (system, option))
+    if assessment:
+        db.execute("INSERT OR IGNORE INTO preferences VALUES ('relationship-assessment-default', ?, 'thermodynamic', ?)",
+                   (system, option))
 
 
 class Catalog:
@@ -116,7 +135,10 @@ class Catalog:
     def parse_metadata(raw):
         with warnings.catch_warnings(record=True) as notes:
             try:
-                metadata = describe(raw)
+                prepared, conversion = convert(raw)
+                metadata = describe(prepared)
+                if prepared != raw:
+                    metadata["source_conversion"] = conversion
             except Exception as exc:
                 metadata = {"parse_error": f"{type(exc).__name__}: {exc}", "elements": [], "phases": [],
                             "parameter_types": [], "capabilities": [], "has_gibbs_energy": False}
@@ -140,8 +162,9 @@ class Catalog:
                     def on_error(error):
                         failures[str(error.filename or root)] = str(error)
 
-                    for directory, _, filenames in os.walk(root, onerror=on_error):
-                        for filename in filenames:
+                    for directory, subdirectories, filenames in os.walk(root, onerror=on_error):
+                        subdirectories.sort()
+                        for filename in sorted(filenames):
                             if self.scan_cancel.is_set():
                                 break
                             path = Path(directory) / filename
@@ -178,24 +201,39 @@ class Catalog:
                         self.store(db, root, path, key, cache[key])
                     db.executemany("INSERT INTO scan_findings VALUES (?, ?, ?)",
                                    [(str(root), path, reason) for path, reason in failures.items()])
+            if not self.scan_cancel.is_set():
+                from rutile3.data.library import index_reference_diagrams
+
+                index_reference_diagrams(self)
             self.scan_state = {"state": "cancelled" if self.scan_cancel.is_set() else "completed", "processed": processed}
         except Exception as exc:
             self.scan_state = {"state": "failed", "processed": processed, "error": str(exc)}
 
     @staticmethod
     def store(db, root, path, key, metadata):
-        db.execute("""INSERT INTO versions VALUES (?, ?, ?)
-                      ON CONFLICT(id) DO UPDATE SET parser=excluded.parser, metadata=excluded.metadata
-                      WHERE versions.parser<>excluded.parser""", (key, PARSER, json.dumps(metadata)))
+        changed = db.execute("""INSERT INTO versions VALUES (?, ?, ?)
+                                ON CONFLICT(id) DO UPDATE SET parser=excluded.parser, metadata=excluded.metadata
+                                WHERE versions.parser<>excluded.parser""", (key, PARSER, json.dumps(metadata)))
+        if changed.rowcount:
+            db.execute("DELETE FROM assessment_relationships WHERE id=?", (key,))
+        if metadata["has_gibbs_energy"]:
+            # A parsed TDB contributes one integrated solver model. Retain its
+            # content ID as the assessment ID for existing projects and pins.
+            db.execute("INSERT OR IGNORE INTO thermodynamic_assessments VALUES (?, ?)", (key, key))
+            if changed.rowcount:
+                for system, coverage in metadata.get("relationships", {}).items():
+                    db.execute("INSERT INTO assessment_relationships VALUES (?, ?, ?)", (key, system, coverage))
+                    seed_relationship_preference(db, system, key, assessment=True)
         db.execute("UPDATE locations SET available=0 WHERE path=? AND id<>?", (str(path), key))
         db.execute("INSERT OR REPLACE INTO locations VALUES (?, ?, ?, 1)", (str(path), key, str(root)))
 
-    def records(self):
+    def records(self, key=None):
         records = {}
+        restriction = "WHERE versions.id=?" if key is not None else ""
         with self.connect() as db:
-            rows = db.execute("""SELECT versions.*, locations.path, locations.root, locations.available
-                               FROM versions JOIN locations USING (id)
-                               ORDER BY locations.available DESC, locations.path""")
+            rows = db.execute(f"""SELECT versions.*, locations.path, locations.root, locations.available
+                                  FROM versions JOIN locations USING (id) {restriction}
+                                  ORDER BY locations.available DESC, locations.path""", (key,) if restriction else ())
             for row in rows:
                 key, path = row["id"], Path(row["path"])
                 if key not in records:
@@ -215,7 +253,7 @@ class Catalog:
             return [dict(row) for row in db.execute("SELECT DISTINCT path, sha256, role FROM supporting_files ORDER BY path")]
 
     def inspect(self, key):
-        for record in self.records():
+        for record in self.records(None if len(key) == 24 else key):
             if record["id"] == key:
                 return record
             if len(key) == 24 and any(
@@ -275,6 +313,9 @@ class Catalog:
             if key is None:
                 db.execute("DELETE FROM preferences WHERE scope=? AND system=? AND capability=?", params)
             else:
+                if scope == "library" and capability == "thermodynamic":
+                    db.execute("DELETE FROM preferences WHERE scope=? AND system=? AND capability=?",
+                               ("relationship-diagram", params[1], capability))
                 db.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?, ?, ?)", (*params, key))
 
     def evidence(self, components, capability):

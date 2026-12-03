@@ -10,6 +10,12 @@ ESPEI and matminer. It checks installation and an analytical ideal solution.
 
 With Rutile running, run `scripts/check_browser.py` using the project’s Python environment. It uses Playwright with Microsoft Edge and the bundled Al–Cu TDB. It covers the animated shell, appearance settings, diagram workflow, and narrow layouts, and saves preview images in `workspace/`.
 
+`check_thermodynamic_library_ui.py` exercises shared imports, periodic-table
+filtering, relationship preferences, the Studio assessment menu, and saved
+binary diagrams in Edge. Run it against a server with a fresh `RUTILE_WORKSPACE`,
+fresh `RUTILE_CATALOG_PATH`, and an empty `RUTILE_DATABASE_ROOT`. Set
+`RUTILE_TEST_URL` to that server's loopback address.
+
 `scripts/check_settings_ui.py` checks desktop and mobile Materials Project key
 save and removal, MCP setup, failed-save feedback, keyboard access, and
 bundled Al/Fe/Ni mobility indicators. Run against an isolated local test server

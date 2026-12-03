@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from check_phase_workflow import import_phase_database
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = os.environ.get("RUTILE_TEST_URL", "http://127.0.0.1:8000")
@@ -75,8 +76,9 @@ def main():
             source_hash = sha256((ROOT / 'examples' / source).read_bytes()).hexdigest()
             assert result['provenance']['sha256'] == source_hash
             settings = result['settings']
-            page.locator('#upload').set_input_files(ROOT / 'examples' / source)
-            page.wait_for_function("!document.querySelector('#calculate').disabled")
+            import_phase_database(page, ROOT / 'examples' / source)
+            page.locator('#diagram-system').select_option('-'.join(sorted(settings['components'])))
+            page.locator('#diagram-assessment').select_option(source_hash)
             page.locator('#calculation-settings').evaluate('el => el.open = true')
             mode = settings.get('temperature_mode', 'manual')
             page.locator('#temperature-mode').select_option(mode)

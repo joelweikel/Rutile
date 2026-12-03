@@ -1,4 +1,5 @@
 """Evaluate exact-system coverage and resolve a reproducible database choice."""
+from rutile3.engines.matcalc import convert
 from rutile3.engines.tdb import check_models
 
 POLICY_VERSION = 1
@@ -52,7 +53,7 @@ def evaluate(catalog, record, request, evidence, *, pending_temperature=False):
         try:
             _, raw = catalog.verified_source(record)
             if request.capability == "thermodynamic":
-                phases = check_models(raw, request.components)
+                phases = check_models(convert(raw)[0], request.components)
             else:
                 reasons.append("This capability has no calculation adapter in Rutile.")
         except Exception as exc:
@@ -86,8 +87,7 @@ def automatic(candidates):
     return None
 
 
-def resolve(catalog, request, *, pending_temperature=False):
-    records = catalog.records()
+def resolve(catalog, request, *, pending_temperature=False, pinned_only=False):
     evidence = catalog.evidence(request.components, request.capability)
     scope = str(request.project_id) if request.project_id else None
     method = "saved project selection"
@@ -100,6 +100,7 @@ def resolve(catalog, request, *, pending_temperature=False):
         method, pin = "library preference", catalog.preference("library", request.components, request.capability)
     if not pin:
         method = "automatic"
+    records = catalog.records(pin if pinned_only and pin else None)
     candidates = [evaluate(catalog, record, request, evidence.get(record["id"], {}), pending_temperature=pending_temperature)
                   for record in records
                   if record["id"] == pin or set(request.components).issubset(record["elements"])]

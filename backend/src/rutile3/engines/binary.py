@@ -10,6 +10,7 @@ import numpy as np
 from pycalphad import equilibrium, variables as v
 from pycalphad.codegen.phase_record_factory import PhaseRecordFactory
 
+from rutile3.engines.matcalc import convert
 from rutile3.engines.tdb import available_phases, parse_tdb, solver_models
 from rutile3.engines.parallel import solver_pool, equilibrium_row, worker_count
 from rutile3.engines.boundaries import (trace_boundaries, adaptive_boundary_map, sections_at,
@@ -82,10 +83,15 @@ def extract_row(eq, components, xs):
 
 def calculate_binary(path, settings, progress=lambda value: None, *, raw=None):
     raw = path.read_bytes() if raw is None else raw
+    prepared, conversion = convert(raw)
     settings = dict(settings)
     settings["cpu_workers"] = worker_count(settings.get("cpu_workers", 1))
-    with solver_pool(raw, settings) as pool:
-        return _calculate_binary(path, settings, progress, raw=raw, pool=pool)
+    with solver_pool(prepared, settings) as pool:
+        result = _calculate_binary(path, settings, progress, raw=prepared, pool=pool)
+    result["provenance"]["sha256"] = hashlib.sha256(raw).hexdigest()
+    if prepared != raw:
+        result["provenance"]["source_conversion"] = conversion
+    return result
 
 
 def _calculate_binary(path, settings, progress, *, raw, pool):
@@ -207,7 +213,7 @@ def _calculate_binary(path, settings, progress, *, raw, pool):
                            "raw_disagreements": counts["disagreement"] + counts["near_boundary"],
                            "note": "Independent equilibrium vs. interpolated map; not experimental validation."},
             "phases_considered": phases, "warnings": warnings,
-            "provenance": {"database": str(path.name), "sha256": hashlib.sha256(raw).hexdigest(),
+            "provenance": {"database": str(path.name),
                            "pycalphad": version("pycalphad"), "created_at": datetime.now(timezone.utc).isoformat(),
                            "composition_basis": "mole fraction", "phase_fraction_basis": "mole fraction",
                            "temperature_unit": "K", "pressure_unit": "Pa", "pdens": 1000,

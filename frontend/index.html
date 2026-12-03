@@ -11,7 +11,6 @@
   <link rel="stylesheet" href="/src/styles/alloy-studio.css">
   <link rel="stylesheet" href="/src/styles/data-library.css">
   <script type="module" src="/src/js/shell.js?v=6"></script>
-  <script type="module" src="/src/js/app.js?v=5"></script>
 </head>
 <body data-screen="loading">
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -57,7 +56,7 @@
           <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-data"/></svg></span>
           <span>Data</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
         </button>
-        <button class="menu-tile glass-button" id="menu-mechanical" data-open="mechanical" type="button">
+        <button class="menu-tile glass-button" id="menu-mechanical" data-open="mechanical" type="button" hidden>
           <span class="tile-icon"><svg aria-hidden="true"><use href="#icon-structure"/></svg></span>
           <span>Mechanical properties</span><svg class="tile-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
         </button>
@@ -71,15 +70,22 @@
       <div class="data-heading">
         <h1 id="data-heading" tabindex="-1">Data</h1>
         <button class="primary" id="data-import" type="button">Import files</button>
-        <input id="data-files" type="file" accept=".tdb,.tbd,.ddb,.pdb,.json,.csv,.tsv" multiple hidden>
       </div>
       <div class="data-drop">Drop source files anywhere on this screen to review and import them.</div>
       <nav class="data-jump" aria-label="Data sections">
         <button class="secondary" type="button" data-data-jump="sources-heading">Sources</button>
         <button class="secondary" type="button" data-data-jump="nodes-heading">Nodes</button>
       </nav>
+      <section class="panel data-panel data-elements" aria-labelledby="data-elements-heading">
+        <div class="data-panel-heading"><h2 id="data-elements-heading">Element relationships</h2>
+          <button class="secondary" id="data-clear-elements" type="button" disabled>Clear selection</button></div>
+        <div class="data-periodic-scroll"><div id="data-periodic" class="data-periodic" role="group" aria-label="Periodic table. Use arrow keys to move between elements."></div></div>
+        <div class="data-element-footer"><p class="fine" id="data-element-status" role="status"></p>
+          <span class="data-element-scale fine"><i aria-hidden="true"></i> Fewer to more relationships</span></div>
+        <div id="data-selected-elements" class="data-selected-elements" aria-label="Selected elements"></div>
+      </section>
       <div class="data-layout">
-        <section class="panel data-panel" aria-labelledby="data-sources-heading">
+        <section class="panel data-panel data-sources" aria-labelledby="data-sources-heading">
           <div class="data-panel-heading"><h2 id="data-sources-heading" tabindex="-1">Sources</h2>
             <button class="secondary" id="data-scan" type="button">Scan folders</button></div>
           <div class="data-filters">
@@ -87,6 +93,9 @@
             <label>Category<select id="data-source-kind"><option value="">All categories</option></select></label>
           </div>
           <p id="data-status" class="fine data-status" role="status"></p>
+          <details id="data-assessments" class="data-source-section"><summary>Thermodynamic Assessments <span id="data-assessment-count"></span></summary><div id="data-assessment-list"></div></details>
+          <details id="data-binary" class="data-source-section"><summary>Binary Relationships <span id="data-binary-count"></span></summary><div id="data-binary-list"></div></details>
+          <details id="data-higher" class="data-source-section"><summary>Higher-order Relationships <span id="data-higher-count"></span></summary><div id="data-higher-list"></div></details>
           <div id="data-source-list"></div>
           <details class="data-folders"><summary>Source folders</summary><ul id="data-roots"></ul>
             <form id="data-root-form"><label>Folder path on this computer<input name="path" required maxlength="4096"></label>
@@ -100,15 +109,6 @@
           <div id="data-node-list"></div>
         </section>
       </div>
-      <dialog class="data-dialog" id="data-import-dialog" aria-labelledby="data-import-heading">
-        <h2 id="data-import-heading">Import source files</h2>
-        <ul id="data-import-list"></ul>
-        <p id="data-import-status" role="status"></p>
-        <div class="data-dialog-actions">
-          <button class="secondary" id="data-import-cancel" type="button" autofocus>Cancel</button>
-          <button class="primary" id="data-import-confirm" type="button">Import</button>
-        </div>
-      </dialog>
     </section>
     <!-- New subpages must use .screen and screen-<name>, with data-open="<name>"
          on their menu button, to inherit the shared zoom and content animation. -->
@@ -330,15 +330,17 @@
     <div class="workspace" id="workspace" data-stage="setup">
       <div class="diagram-sidebar">
       <section class="setup panel">
-        <div class="section-heading"><h2>System setup</h2></div>
+        <div class="section-heading diagram-setup-heading"><h2>System setup</h2><button class="secondary" id="diagram-import" type="button">Import</button></div>
         <form id="diagram-form">
-          <label for="upload">Thermodynamic file (.tdb or .tbd)</label>
-          <input id="upload" type="file" accept=".tdb,.tbd" aria-describedby="upload-status" disabled>
-          <p id="upload-status" class="fine status" role="status">Start Rutile with its launcher and use the browser tab it opens.</p>
-          <div class="two-col elements">
-            <div><label for="component-a">Element A</label><select id="component-a" required disabled><option value="">Upload a file first</option></select></div>
-            <div><label for="component-b">Element B</label><select id="component-b" required disabled><option value="">Upload a file first</option></select></div>
+          <label for="diagram-search">Find a binary relationship</label>
+          <div class="diagram-search-row">
+            <button id="diagram-element-picker" class="small-button" type="button" aria-label="Pick elements from the periodic table" aria-haspopup="dialog" aria-controls="diagram-elements" disabled>+</button>
+            <input id="diagram-search" type="search" placeholder="Element or system" disabled>
           </div>
+          <label for="diagram-system">Binary relationship</label>
+          <select id="diagram-system" disabled><option value="">Choose a relationship</option></select>
+          <label for="diagram-assessment">Assessment or saved diagram</label>
+          <select id="diagram-assessment" disabled><option value="">Choose a relationship first</option></select>
           <details id="calculation-settings" class="advanced">
             <summary>Calculation settings</summary>
             <label for="temperature-mode">Temperature range</label>
@@ -408,5 +410,24 @@
     </div>
     </section>
   </main>
+  <dialog id="diagram-elements" class="data-dialog diagram-elements" aria-labelledby="diagram-elements-heading">
+    <h2 id="diagram-elements-heading">Choose two elements</h2>
+    <div class="data-periodic-scroll"><div id="diagram-periodic" class="data-periodic" role="group" aria-label="Periodic table. Use arrow keys to move between elements."></div></div>
+    <p id="diagram-elements-selection" class="fine" aria-live="polite"></p>
+    <div class="data-dialog-actions">
+      <button id="diagram-elements-clear" class="secondary" type="button">Clear selection</button>
+      <button id="diagram-elements-close" class="secondary" type="button">Close</button>
+    </div>
+  </dialog>
+  <input id="data-files" type="file" multiple hidden>
+  <dialog class="data-dialog" id="data-import-dialog" aria-labelledby="data-import-heading">
+    <h2 id="data-import-heading">Import source files</h2>
+    <ul id="data-import-list"></ul>
+    <p id="data-import-status" role="status"></p>
+    <div class="data-dialog-actions">
+      <button class="secondary" id="data-import-cancel" type="button" autofocus>Cancel</button>
+      <button class="primary" id="data-import-confirm" type="button">Import</button>
+    </div>
+  </dialog>
 </body>
 </html>

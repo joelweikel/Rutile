@@ -3,21 +3,39 @@
 The catalog records source identities, suitability evidence, and selection decisions.
 See the [roadmap](roadmap.md) for remaining browser controls and validation.
 
-**Main menu → Data** lists registered and imported sources and the Alloy Studio
-node catalog. Drop files anywhere on the screen or select **Import files** to
-review a batch before importing. The library categorizes CALPHAD databases by
-their parsed capabilities and mobility and physical companions by format. It
-also stores microstructure JSON, Rutile phase-diagram result JSON, and CSV/TSV
-reference tables. Diagram results and tables can be downloaded as originals.
-Select **Add to Studio** on a compatible source to insert a configured node.
-Use **Source folders** to register a local directory and **Scan folders** to
-refresh the catalog. Folder scans index .tdb, .tbd, .ddb, and .pdb files.
+**Data** is the catalog for all three screens. Drop files onto Data or choose
+**Import files** to review the batch. **Phase Diagrams** offers the same
+dialog for TDBs, and Studio's Thermodynamic File node also registers its
+uploads here. **Source folders** registers an external directory and
+**Scan folders** refreshes it. Scans index `.tdb`, `.tbd`, `.ddb`, and `.pdb`
+files. **Add to Studio** inserts a compatible source or node into the graph.
 
-The phase-diagram workspace takes one uploaded thermodynamic file and offers the
-elements parsed from it. The calculation pins that file and records coverage
-uncertainty in the selection provenance. Alloy Studio processing uses the named
-family assessment and its mobility companion by default, with a manual TDB
-option. Coverage curation and saved preferences are available through the API.
+Select elements on the periodic table to see systems containing every selected
+element. Each cell counts distinct matching systems that contain that element.
+Black means zero and baby blue means one. Higher counts darken toward deep
+blue. Expand **Thermodynamic Assessments** to see source files or expand a
+relationship to choose its preferred version. The first available version
+gets a default that later imports preserve. A preferred saved diagram can
+coexist with a preferred TDB for new Studio calculations.
+
+Each immutable TDB is identified by its source checksum. The parsed file
+supplies one integrated solver assessment. Multiple relationships reference
+that assessment and its original bytes. The index uses exact mixed Gibbs
+energy terms and modeled Gibbs endmembers. It also lists the full modeled
+higher-order phase systems inferred from endmembers as extrapolations.
+Declared elements alone do not create relationships. The index describes
+detected model coverage. Applicability evidence and validation are separate.
+
+**Phase Diagrams** starts with a binary relationship and uses its preferred
+assessment or saved result. Choose a different version for the current view
+in the assessment menu. New calculations pin the original assessment checksum
+and record their source and coverage assumptions. Alloy Studio assessment
+menus use the actual elements on the connected Composition input.
+
+The Studio **Binary Phase Diagram** node saves its completed result under
+the relationship, including warnings and independent checks. The saved result
+can be opened in Phase Diagrams even after its run folder is removed. Data
+also retains imported diagram JSON, microstructure records, and CSV/TSV tables.
 [Processing methods](processing.md)
 
 The catalog defaults to a per-workspace directory under `%LOCALAPPDATA%\Rutile3` on Windows and `~/.local/share/Rutile3` elsewhere. Set `RUTILE_CATALOG_PATH` to a SQLite file on a local disk to override it. Scan results, user preferences, and coverage evidence persist across restarts.

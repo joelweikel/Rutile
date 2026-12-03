@@ -101,11 +101,29 @@ export function createPhasePlot() {
     for(let i=0;i<=5;i++) {
       const x=px(i/5),y=plot.top+i/5*plot.height,t=data.settings.temperature_max-i/5*(data.settings.temperature_max-data.settings.temperature_min);
       root.append(svg('line',{x1:x,x2:x,y1:plot.top,y2:plot.top+plot.height,stroke:'#fff',opacity:.12}),svg('line',{x1:plot.left,x2:plot.left+plot.width,y1:y,y2:y,stroke:'#fff',opacity:.12}));
-      root.append(svg('text',{x,y:515,'text-anchor':'middle',fill:'#c6cfdb','font-size':13},String(i*20)),svg('text',{x:plot.left-12,y:y+4,'text-anchor':'end',fill:'#c6cfdb','font-size':13},fmt(t,0)));
+      root.append(svg('text',{x,y:515,'text-anchor':'middle',fill:'#c6cfdb','font-size':13},String(i*20)),svg('text',{x:plot.left-12,y:y+4,'text-anchor':'end',fill:'#c6cfdb','font-size':13,'data-temperature-tick':y},fmt(t,0)));
     }
     root.append(svg('text',{x:411,y:548,'text-anchor':'middle',fill:'#e1e8f3','font-size':14},`${symbol(data.settings.components[1])} composition / atomic %`),svg('text',{x:20,y:257,transform:'rotate(-90 20 257)','text-anchor':'middle',fill:'#e1e8f3','font-size':14},'Temperature / K'));
     root.append(svg('g',{id:'boundaries','clip-path':'url(#plot-clip)','pointer-events':'none'}),svg('g',{id:'checks','clip-path':'url(#plot-clip)','pointer-events':'none'}),svg('g',{id:'region-labels'}));
     root.append(svg('circle',{id:'selection',r:5,fill:'#101722',stroke:'#fff','stroke-width':2,visibility:'hidden','pointer-events':'none'}));
+    const coordinates = svg('g', {id: 'axis-coordinates', visibility: 'hidden', 'aria-hidden': 'true'});
+    coordinates.append(
+      svg('text', {id: 'coordinate-x', 'text-anchor': 'middle', 'font-size': 13}),
+      svg('text', {id: 'coordinate-y', 'text-anchor': 'end', 'font-size': 13}),
+    );
+    root.append(coordinates);
+  }
+  function showCoordinates(x, temperature) {
+    const xPosition = px(x), yPosition = py(temperature), bottom = plot.top + plot.height;
+    const horizontal = $('coordinate-x'), vertical = $('coordinate-y');
+    horizontal.setAttribute('transform', `translate(${xPosition} ${bottom + 40})`);
+    horizontal.textContent = fmt(x * 100, 2);
+    vertical.setAttribute('transform', `translate(${plot.left - 6} ${yPosition + 4})`);
+    vertical.textContent = fmt(temperature, 1);
+    for (const tick of $('plot').querySelectorAll('[data-temperature-tick]')) {
+      tick.setAttribute('visibility', Math.abs(Number(tick.dataset.temperatureTick) - yPosition) < 14 ? 'hidden' : 'visible');
+    }
+    $('axis-coordinates').setAttribute('visibility', 'visible');
   }
   function fills() {
     const width=1005,height=698,canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
@@ -318,6 +336,7 @@ export function createPhasePlot() {
     selection={x,t};const value=at(x,t),sample=value.sample,s=data.settings;
     const cursor=$('selection');cursor.setAttribute('cx',px(x));cursor.setAttribute('cy',py(t));cursor.setAttribute('visibility','visible');
     cursor.removeAttribute('data-obscured');
+    showCoordinates(x, t);
     $('inspect-empty').hidden=true;$('point-details').hidden=false;$('unpin').hidden=!pinned;
     const documented=assessmentStructures.get(data.provenance?.sha256);
     $('point-structure').textContent=value.phases?.map(p=>{

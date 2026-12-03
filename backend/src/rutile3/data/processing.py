@@ -57,6 +57,7 @@ def sources(root):
         diffusion = find_companion(root, mobility)
         raw = path.read_bytes() if path else None
         result.append({"family": family, "thermodynamic": thermodynamic, "mobility": mobility,
+                       "thermodynamic_sha256": checksum(raw) if raw is not None else None,
                        "available": path is not None, "mobility_available": diffusion is not None,
                        "elements": declared_elements(raw) if raw is not None else FAMILY_ELEMENTS[family],
                        "steel_equilibrium_available": family == "FE" and raw is not None and checksum(raw) == STEEL_SOURCE_SHA256,

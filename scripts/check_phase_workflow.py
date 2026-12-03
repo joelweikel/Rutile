@@ -18,6 +18,23 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = os.environ.get("RUTILE_TEST_URL", "http://127.0.0.1:8000")
 
 
+def stage_phase_import(page, source):
+    with page.expect_file_chooser() as chooser:
+        page.locator("#diagram-import").click()
+    chooser.value.set_files(source)
+    page.locator("#data-import-dialog").wait_for()
+
+
+def import_phase_database(page, source):
+    stage_phase_import(page, source)
+    with page.expect_response(re.compile(r"/api/databases$")) as uploaded:
+        page.locator("#data-import-confirm").click()
+    response = uploaded.value
+    assert response.ok, response.text()
+    page.locator("#data-import-dialog").wait_for(state="hidden")
+    return response.json()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--database", type=Path, required=True)
@@ -56,10 +73,11 @@ def main():
         box = page.locator("#workspace").bounding_box()
         setup = page.locator(".setup").bounding_box()
         assert abs(box["width"]-setup["width"]) < 2
-        page.locator("#upload").set_input_files(args.database.resolve())
-        page.wait_for_function("!document.querySelector('#calculate').disabled")
-        for name, value in zip(("component-a", "component-b"), args.components):
-            page.locator(f"#{name}").select_option(value)
+        metadata = import_phase_database(page, args.database.resolve())
+        system = "-".join(sorted(value.upper() for value in args.components))
+        assert system in metadata["relationships"], f"No Gibbs-energy coverage detected for {system}"
+        page.locator("#diagram-system").select_option(system)
+        page.locator("#diagram-assessment").select_option(metadata["id"])
         page.locator("#calculation-settings > summary").click()
         if args.auto:
             assert page.locator("#temperature-mode").input_value() == "auto"

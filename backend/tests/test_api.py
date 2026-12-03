@@ -65,6 +65,36 @@ def test_data_library_groups_indexed_sources_and_keeps_reference_bytes(client, t
     assert rows["source.csv"]["reference"]
 
 
+def test_studio_diagram_is_saved_as_a_preferable_library_version(client, monkeypatch, tmp_path):
+    monkeypatch.setattr("rutile3.jobs.manager.WORKSPACE", tmp_path)
+    monkeypatch.setattr(module, "jobs", module.JobManager())
+    database = client.post("/api/databases", json={"filename": "regular.tdb", "content": REGULAR_SOLUTION}).json()
+    key = database["id"]
+    settings = {"database_id": key, "components": ["AL", "CU"], "cpu_workers": 1,
+                "composition_points": 11, "temperature_points": 11, "boundary_steps": 80,
+                "temperature_min": 600, "temperature_max": 1700, "uncertainty_note": "Synthetic fixture."}
+    response = client.post("/api/workflow/binary-diagram", json=settings)
+    assert response.status_code == 202, response.text
+    job = response.json()["id"]
+    deadline = monotonic() + 45
+    while (status := client.get(f"/api/jobs/{job}").json())["state"] == "running" and monotonic() < deadline:
+        sleep(.1)
+    assert status["state"] == "completed", status
+    result = client.get(f"/api/jobs/{job}/result").json()
+    saved = result.pop("saved_diagram_id")
+    assert client.get(f"/api/library/diagrams/{saved}").json() == result
+    option = f"diagram:{saved}"
+    relationship, = client.get("/api/library/relationships").json()["relationships"]
+    assert relationship["preferred_id"] == key and relationship["diagrams"][0]["id"] == option
+    response = client.put("/api/library/relationships/preference", json={"components": ["CU", "AL"], "option": option})
+    assert response.status_code == 200, response.text
+    previous = module.catalog
+    monkeypatch.setattr(module, "catalog", Catalog(previous.database_path, previous.workspace, previous.source_root))
+    relationship, = client.get("/api/library/relationships").json()["relationships"]
+    assert relationship["preferred_id"] == option and relationship["preferred_assessment_id"] == key
+    assert result["provenance"]["sha256"] == key
+
+
 def test_workflow_optimizer_passes_the_best_sample_to_equilibrium(client, monkeypatch, tmp_path):
     monkeypatch.setattr("rutile3.jobs.manager.WORKSPACE", tmp_path)
     monkeypatch.setattr(module, "jobs", module.JobManager())

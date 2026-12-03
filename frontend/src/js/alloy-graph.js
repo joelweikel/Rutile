@@ -29,6 +29,9 @@ export const operations = {
   equilibrium: {title: 'Equilibrium Along Schedule', group: 'model', run: true, inputs: {
     composition, assessment, schedule},
     outputs: {phase}, settings: {}},
+  binaryDiagram: {title: 'Binary Phase Diagram', group: 'model', run: true,
+    inputs: {composition, assessment}, settings: {temperatureMode: 'manual', minimum: 300, maximum: 1200,
+      pressure: 101325, resolution: '31,25,120'}},
   optimizer: {title: 'Composition Optimizer', group: 'model', run: true,
     inputs: {composition: pin('Seed Composition', 'composition'), assessment, schedule, physical},
     outputs: {candidate: pin('Best Composition', 'composition')},

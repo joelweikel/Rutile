@@ -8,6 +8,7 @@ from time import monotonic
 
 from rutile3.data.catalog import checksum
 from rutile3.engines.binary import calculate_binary
+from rutile3.engines.matcalc import convert
 from rutile3.jobs.storage import write_json
 from rutile3.engines.temperature import estimate_temperature_range
 from rutile3.engines.parallel import worker_count
@@ -140,7 +141,7 @@ def run(folder):
             limits = evidence.get("temperature_k")
             progress({"stage": "temperature", "percent": None, "message": "Estimating melting across 10 compositions"})
             temperature_started = monotonic()
-            estimate = estimate_temperature_range(raw, settings, progress, limits)
+            estimate = estimate_temperature_range(convert(raw)[0], settings, progress, limits)
             temperature_seconds = monotonic()-temperature_started
             settings.update({k: estimate[k] for k in ("temperature_min", "temperature_max")})
             if limits and not (limits[0] <= settings["temperature_min"] < settings["temperature_max"] <= limits[1]):
@@ -157,6 +158,12 @@ def run(folder):
             result["provenance"]["temperature_range_estimate"] = estimate
         if decision:
             result["provenance"]["selection"] = decision
+        if library := request.get("diagram_library"):
+            from rutile3.data.catalog import Catalog
+            from rutile3.data.relationships import save_diagram
+
+            result["provenance"]["database"] = request["source_name"]
+            result["saved_diagram_id"] = save_diagram(Catalog(**library), result)
         write_json(folder / "result.json", result)
         write_json(folder / "status.json", {"state": "completed", "completed_rows": request["settings"]["temperature_points"],
                                             "total_rows": request["settings"]["temperature_points"]})

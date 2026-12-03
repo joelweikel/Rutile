@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from rutile3.data.catalog import Catalog
+from rutile3.data.catalog import BUNDLED_SOURCE_ROOT, Catalog
+from rutile3.data import relationships
 from rutile3.domain.selection import Conditions, Coverage
 from rutile3.services.selection import resolve
 from test_diagrams import REGULAR_SOLUTION
@@ -44,6 +45,52 @@ def test_scan_tracks_duplicates_versions_and_partial_failure(catalog):
     assert all(not location["available"] for location in old["locations"])
     assert len(restarted.records()) == 3
     assert original.read_text() == changed
+
+
+def test_matcalc_al_yields_to_another_assessment_unless_chosen(catalog):
+    raw = (BUNDLED_SOURCE_ROOT / "al" / "mc_al_v2037.tdb").read_bytes()
+    matcalc = catalog.upload("renamed.tdb", raw)
+
+    def cu_ni():
+        return next(row for row in relationships.index(catalog)["relationships"] if row["id"] == "CU-NI")
+
+    assert cu_ni()["preferred_id"] == matcalc
+    other = catalog.upload("cu-ni.tdb", REGULAR_SOLUTION.replace("AL", "NI").encode())
+    assert cu_ni()["preferred_id"] == cu_ni()["preferred_assessment_id"] == other
+    relationships.choose(catalog, ["CU", "NI"], matcalc)
+    assert cu_ni()["preferred_id"] == cu_ni()["preferred_assessment_id"] == matcalc
+
+
+def test_relationship_index_uses_gibbs_models_and_preserves_scoped_choices(catalog):
+    first = catalog.upload("binary.tdb", REGULAR_SOLUTION.encode())
+    catalog.upload("duplicate.tdb", REGULAR_SOLUTION.encode())
+    higher_order = (
+        "ELEMENT MG HCP_A3 24.305 0 0 !\nELEMENT NI FCC_A1 58.69 0 0 !\nELEMENT ZN HCP_A3 65.38 0 0 !\n"
+        + REGULAR_SOLUTION.replace(":AL,CU:", ":AL,CU,MG,NI:").replace("G(FCC_A1,AL,CU;0)", "L(FCC_A1,AL,CU;0)")
+        + "PARAMETER G(FCC_A1,MG;0) 1 0; 6000 N !\nPARAMETER G(FCC_A1,NI;0) 1 0; 6000 N !\n"
+        + "PARAMETER L(FCC_A1,AL,CU,MG;0) 1 1000; 6000 N !\n"
+    )
+    second = catalog.upload("multicomponent.tdb", higher_order.encode())
+    snapshot = relationships.index(catalog)
+    rows = {row["id"]: row for row in snapshot["relationships"]}
+    assert len(snapshot["assessments"]) == 2
+    assert {key for key, row in rows.items() if len(row["components"]) == 2} == {
+        "AL-CU", "AL-MG", "AL-NI", "CU-MG", "CU-NI", "MG-NI",
+    }
+    assert rows["AL-CU-MG"]["assessments"] == [{"id": second, "coverage": "parameters"}]
+    assert rows["AL-CU-MG-NI"]["assessments"] == [{"id": second, "coverage": "extrapolated"}]
+    assert rows["AL-CU"]["preferred_id"] == first
+    assert rows["AL-MG"]["preferred_id"] == second
+    with pytest.raises(ValueError, match="available assessment"):
+        relationships.choose(catalog, ["AL", "MG"], first)
+    relationships.choose(catalog, ["CU", "AL"], second)
+    catalog.upload("newer.tdb", REGULAR_SOLUTION.replace("20000", "21000").encode())
+    restarted = Catalog(catalog.database_path, catalog.workspace, catalog.source_root)
+    restarted.scan()
+    rows = {row["id"]: row for row in relationships.index(restarted)["relationships"]}
+    assert rows["AL-CU"]["preferred_assessment_id"] == second
+    assert len(rows["AL-CU"]["assessments"]) == 3
+    assert rows["AL-MG"]["preferred_id"] == second
 
 
 def document(catalog, key, **overrides):

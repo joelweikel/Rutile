@@ -24,7 +24,7 @@ class JobManager:
         return folder
 
     def start(self, path, settings, decision, *, snapshot=None, kind="diagram", mobility=None, api_key=None, physical=None,
-              upstream=None):
+              upstream=None, diagram_library=None):
         with self.lock:
             if any(process.poll() is None and self.status(key)["state"] == "running"
                    for key, process in self.processes.items()):
@@ -49,6 +49,7 @@ class JobManager:
                                                             "kind": kind,
                                                             "mobility_name": mobility["name"] if mobility else None,
                                                             "physical_name": physical["name"] if physical else None,
+                                                            **({"diagram_library": diagram_library} if diagram_library else {}),
                                                             "selection": decision}), encoding="utf-8")
             (folder / "status.json").write_text(json.dumps({"state": "running", "completed_rows": 0,
                                                             "total_rows": settings.get("temperature_points", settings.get("cooling_points", 0))}), encoding="utf-8")

@@ -1,4 +1,8 @@
 """TDB parsing and pycalphad model inspection."""
+from collections import defaultdict
+from itertools import combinations
+import re
+
 from pycalphad import Database, Model, variables as v
 from pycalphad.core.utils import filter_phases
 
@@ -52,15 +56,24 @@ def solver_models(db, components, phases):
 def describe(raw):
     db = parse_tdb(raw)
     types, interactions = set(), {}
+    elements = {element for element in db.elements if element != "VA" and re.fullmatch(r"[A-Z]{1,2}", element)}
+    endmembers, gibbs_phases, mixed = defaultdict(set), set(), defaultdict(set)
     for parameter in db._parameters.all():
         family = parameter["parameter_type"]
         types.add(family)
-        elements = sorted({element for sublattice in parameter["constituent_array"]
-                           for species in sublattice for element in species.constituents
-                           if element in db.elements and element not in {"VA", "/-"}})
-        if len(elements) > 1:
-            by_family = interactions.setdefault("-".join(elements), {})
-            by_family.setdefault(family, set()).add(parameter["phase_name"])
+        array = parameter["constituent_array"]
+        phase = parameter["phase_name"]
+        active = sorted({element for sublattice in array for species in sublattice
+                         for element in species.constituents if element in elements})
+        if len(active) > 1:
+            system = "-".join(active)
+            interactions.setdefault(system, {}).setdefault(family, set()).add(phase)
+            if family in {"G", "L"}:
+                mixed[system].add(phase)
+        if family == "G" and phase in db.phases:
+            gibbs_phases.add(phase)
+            if len(active) == 1 and all(len(sl) == 1 and sl[0].name != "*" for sl in array):
+                endmembers[phase].add(active[0])
     if not db.elements:
         raise ValueError("No elements were parsed.")
     families = {
@@ -76,11 +89,26 @@ def describe(raw):
                                 "hints": phase.model_hints}
                          for name, phase in db.phases.items()},
         "parameter_types": sorted(types),
-        "detected_interactions": {system: {family: sorted(phases) for family, phases in families.items()}
-                                  for system, families in interactions.items()},
+        "detected_interactions": {system: {family: sorted(phases) for family, phases in by_family.items()}
+                                  for system, by_family in interactions.items()},
+        "relationships": relationship_coverage(elements, gibbs_phases, mixed, endmembers),
         "capabilities": [name for name, parameters in families.items() if parameters.intersection(types)],
         "has_gibbs_energy": "G" in types,
     }
+
+
+def relationship_coverage(elements, gibbs_phases, mixed, endmembers):
+    """Index exact Gibbs terms and modeled sections without enumerating all subsets."""
+    systems = {system: "parameters" for system, phases in mixed.items() if phases & gibbs_phases}
+    for anchors in endmembers.values():
+        ordered = sorted(anchors)
+        for pair in combinations(ordered, 2):
+            systems.setdefault("-".join(pair), "endmembers")
+        if len(ordered) > 2:
+            systems.setdefault("-".join(ordered), "extrapolated")
+    if len(elements) == 2 and elements <= set().union(*endmembers.values()):
+        systems.setdefault("-".join(sorted(elements)), "endmembers")
+    return dict(sorted(systems.items()))
 
 
 def check_models(raw, components):

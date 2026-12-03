@@ -2,20 +2,10 @@ import {alloyAdditions, families, materialId} from './alloy-graph.js';
 import {phaseDataRequest} from './alloy-phase-data.js';
 import {scheduleIssue} from './processing-events.js';
 import {readMicrostructure} from './alloy-microstructure.js';
+import {studioApi, studioPost} from './api.js';
+import {thermodynamicLibrary} from './thermodynamic-library.js';
 
-export async function studioApi(path, options) {
-  const response = await fetch(path, options);
-  const value = await response.json();
-  if (!response.ok) {
-    const detail = Array.isArray(value.detail) ? value.detail.map(item => `${item.loc.at(-1)}: ${item.msg}`).join(' · ') : value.detail;
-    throw new Error(detail || 'The server could not complete the request.');
-  }
-  return value;
-}
-
-export function studioPost(path, body) {
-  return studioApi(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-}
+export {studioApi, studioPost} from './api.js';
 
 export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
   const results = new Map();
@@ -73,6 +63,29 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     return {family: alloy.base, composition_basis: alloy.basis, additions: alloyAdditions(alloy)};
   }
 
+  function compositionElements(node, preview = true) {
+    const {family, additions} = compositionRequest(node, preview);
+    return [family, ...additions.map(row => row.element)].sort();
+  }
+
+  function binaryRequest(node, preview) {
+    const components = compositionElements(node, preview);
+    if (components.length !== 2) throw new Error('Connect a composition containing exactly two elements.');
+    const source = upstream(node, 'assessment');
+    if (!source) throw new Error('Connect a thermodynamic assessment.');
+    const assessment = requiredSource(source, 'assessment');
+    const databaseId = assessment.file?.id ?? getSourceCatalog()?.sources.find(row => row.family === assessment.preset)?.thermodynamic_sha256;
+    if (!databaseId || (assessment.preset && !thermodynamicLibrary.snapshot.assessments.has(databaseId))) {
+      throw new Error('Scan the Data library to index this assessment.');
+    }
+    const {temperatureMode, minimum, maximum, pressure, resolution} = node.settings;
+    if (temperatureMode !== 'auto' && !(maximum > minimum)) throw new Error('Maximum temperature must exceed minimum temperature.');
+    const [composition_points, temperature_points, boundary_steps] = resolution.split(',').map(Number);
+    return {components, database_id: databaseId, temperature_mode: temperatureMode, temperature_min: minimum,
+      temperature_max: maximum, pressure, composition_points, temperature_points, boundary_steps,
+      uncertainty_note: 'Exploratory Alloy Studio binary section. Documented assessment coverage may be incomplete.'};
+  }
+
   function processingRequest(node, preview) {
     const schedule = upstream(node, 'schedule')?.settings;
     const source = upstream(node, 'assessment');
@@ -100,6 +113,7 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
 
   function jobInputs(node, preview = false) {
     if (node.type === 'equilibrium') return {...processingRequest(node, preview), source_only: true};
+    if (node.type === 'binaryDiagram') return binaryRequest(node, preview);
     if (node.type === 'optimizer') {
       const {optimization_job, ...processing} = processingRequest(node, preview);
       const {minimum, maximum, points, refinement, objective, goal, target, fccMinimum} = node.settings;
@@ -230,7 +244,7 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
   }
 
   function calculationParent(node) {
-    if (['equilibrium', 'optimizer'].includes(node.type)) {
+    if (['equilibrium', 'optimizer', 'binaryDiagram'].includes(node.type)) {
       const source = compositionSource(node);
       return source?.type === 'optimizer' ? source : null;
     }
@@ -286,6 +300,7 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     const input = jobInputs(node);
     const key = JSON.stringify(input);
     const path = node.type === 'equilibrium' ? '/api/workflow/equilibrium' :
+      node.type === 'binaryDiagram' ? '/api/workflow/binary-diagram' :
       node.type === 'optimizer' ? '/api/workflow/optimization' :
       node.type === 'phaseAssignment' ? '/api/workflow/phase-assignment' :
       node.type === 'precipitation' ? '/api/workflow/precipitation' :
@@ -312,6 +327,10 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
           optimizationPreviews.delete(node.id);
           changed();
           let message = 'Complete';
+          if (node.type === 'binaryDiagram') {
+            void thermodynamicLibrary.refresh().catch(() => {});
+            message = 'Diagram saved to Data';
+          }
           if (node.type === 'optimizer') {
             message = {completed: 'Search complete', partial: 'Search complete · some candidates unavailable',
               unavailable: 'No usable candidate'}[result.state];
@@ -342,7 +361,7 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
   }
 
   return {
-    results, current, upstream, inputIssue, sourceInput, optimizationPreviews,
+    results, current, upstream, inputIssue, sourceInput, compositionElements, optimizationPreviews,
     async run(targets, force) {
       cancelled = false;
       for (const node of targets) {

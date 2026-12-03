@@ -55,8 +55,9 @@ not interchangeable. [Aluminum modeling](aluminum-family-modeling.md)
 
 ## Database and phase-diagram validation
 
-The Data screen supports catalog search, folder registration, and source import.
-Source-selection and coverage-evidence editing controls remain to be built.
+The Data screen supports catalog search, import, elemental relationship
+filtering, and relationship-specific preferences. Browser controls for editing
+documented coverage evidence remain to be built.
 A source's declared elements do not establish assessed
 interaction coverage. [Database management](database-management.md)
 

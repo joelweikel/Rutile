@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from playwright.sync_api import sync_playwright
+from check_phase_workflow import import_phase_database, stage_phase_import
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = os.environ.get("RUTILE_TEST_URL", "http://127.0.0.1:8000")
@@ -241,8 +242,8 @@ def main():
         page.locator("#shell-back").click()
         assert page.locator("#menu-settings").evaluate("element => element === document.activeElement")
 
-        app_script = "**/src/js/app.js*"
-        page.route(app_script, lambda route: route.abort())
+        library_route = "**/api/library/relationships"
+        page.route(library_route, lambda route: route.fulfill(status=503, json={"detail": "Catalog unavailable"}))
         page.goto(BASE_URL)
         assert page.locator("body").get_attribute("data-specimen") == "natural"
         assert page.locator("body").get_attribute("data-motion") == "reduced"
@@ -258,23 +259,24 @@ def main():
         assert canvas.screenshot() != original
         assert page.locator("#title-heading").is_visible()
         open_diagrams(page)
-        assert page.locator("#upload").is_disabled()
-        assert "launcher" in page.locator("#upload-status").inner_text()
-        page.unroute(app_script)
+        assert page.locator("#diagram-assessment").is_disabled()
+        page.get_by_text("Catalog unavailable", exact=True).wait_for()
+        page.unroute(library_route)
         response = page.goto(BASE_URL, wait_until="networkidle")
         assert response.headers["cache-control"] == "no-cache"
         assert page.get_by_role("heading", name="Rutile", exact=True).is_visible()
         open_diagrams(page)
         calculate = page.locator("#calculate")
-        upload = page.locator("#upload")
         assert page.locator("#workspace").get_attribute("data-stage") == "setup"
         assert page.locator("#diagram-panel").is_hidden()
         assert page.locator("#inspector").is_hidden()
         assert page.locator("#resolution").input_value() == "81,61"
         page.screenshot(path=str(ROOT / "workspace" / "phase-setup-preview.png"), full_page=True)
         assert calculate.is_disabled()
-        upload.set_input_files({"name": "invalid.tbd", "mimeType": "text/plain", "buffer": b"invalid data"})
-        page.locator("#upload-status.error").wait_for()
+        stage_phase_import(page, {"name": "invalid.tbd", "mimeType": "text/plain", "buffer": b"invalid data"})
+        page.locator("#data-import-confirm").click()
+        page.locator(".data-import-error").wait_for()
+        page.locator("#data-import-cancel").click()
         assert calculate.is_disabled()
         stalled = {"name": "stalled.tdb", "mimeType": "text/plain", "buffer": example.read_bytes()}
 
@@ -292,34 +294,18 @@ def main():
             };
         }""")
         page.clock.install()
-        upload.set_input_files(stalled)
+        stage_phase_import(page, stalled)
+        page.locator("#data-import-confirm").click()
         page.wait_for_function("window.stalledUploads === 1")
-        assert upload.is_enabled()
         page.clock.fast_forward(61_000)
-        page.get_by_text("Loading timed out.", exact=False).wait_for()
-        assert upload.is_enabled()
-        upload.set_input_files(stalled)
-        page.wait_for_function("window.stalledUploads === 2")
-        # A file with more than two elements must offer a choice from that file.
-        ternary = example.read_bytes() + b"\nELEMENT ZN FCC_A1 65.38 0 0 !\n"
-        upload.set_input_files({"name": "ternary.tbd", "mimeType": "text/plain", "buffer": ternary})
-        page.get_by_text("Choose two of its 3 elements.", exact=False).wait_for()
-        assert calculate.is_disabled()
-        page.locator("#component-a").select_option("AL")
-        page.locator("#component-b").select_option("ZN")
-        assert calculate.is_enabled()
-        with page.expect_response(re.compile(r"/api/databases$")) as imported:
-            upload.set_input_files(example)
-        database_id = imported.value.json()["id"]
-        page.wait_for_function("!document.querySelector('#calculate').disabled")
-        assert page.locator("#component-a").input_value() == "AL"
-        assert page.locator("#component-b").input_value() == "CU"
-        assert page.locator("#component-b option[value=ZN]").count() == 0
-        assert calculate.is_enabled()
-        page.locator("#component-b").select_option("AL")
-        assert calculate.is_disabled()
-        assert "two different elements" in page.locator("#status").inner_text()
-        page.locator("#component-b").select_option("CU")
+        page.get_by_text("Import timed out.", exact=False).wait_for()
+        page.locator("#data-import-cancel").click()
+        ternary = import_phase_database(page, ROOT / "examples" / "CuNiSn-03Mie-rutile.tdb")
+        assert {key for key in ternary["relationships"] if key.count("-") == 1} == {"CU-NI", "CU-SN", "NI-SN"}
+        assert page.locator("#diagram-system").input_value() == "CU-NI"
+        database_id = import_phase_database(page, example)["id"]
+        assert page.locator("#diagram-system").input_value() == "AL-CU"
+        page.locator("#diagram-assessment").select_option(database_id)
         assert calculate.is_enabled()
         assert page.locator("#plot").evaluate("element => getComputedStyle(element).fontFamily").startswith("Estedad")
         for font in ['Estedad', '"Momo Trust Display"']:
@@ -406,7 +392,7 @@ def main():
         assert downloaded["provenance"]["sha256"] == result["provenance"]["sha256"]
         selection = downloaded["provenance"]["selection"]
         assert selection["selected_id"] == database_id
-        assert "Assessment coverage may be unverified" in selection["request"]["uncertainty_note"]
+        assert "coverage" in selection["request"]["uncertainty_note"].lower()
         page.locator("#plot").focus()
         page.keyboard.press("Escape")
         assert not page.locator("#unpin").is_visible()

@@ -5,6 +5,8 @@ import {initResearchSettings} from './research-settings.js';
 import {initMechanical} from './mechanical.js';
 import {initAlloyStudio} from './alloy-studio.js';
 import {initDataLibrary} from './data-library.js';
+import {initDiagramImport, openPhaseDiagrams} from './app.js';
+import {initSourceImport} from './source-files.js';
 
 const canvas = document.getElementById('rutile-scene');
 const scene = createRutileScene(canvas, document.getElementById('gem-optics'));
@@ -12,11 +14,14 @@ const optimization = initOptimization(family => scene?.setAlloyFamily(family), s
 const materialsSettings = initMaterialsSettings();
 const researchSettings = initResearchSettings();
 const mechanical = initMechanical();
-const studio = initAlloyStudio(document.getElementById('studio-root'));
-const dataLibrary = initDataLibrary(document.getElementById('screen-data'), (type, settings) => {
+const bindImport = initSourceImport();
+const openDiagram = (system, option) => show('diagrams', true, {system, option});
+const studio = initAlloyStudio(document.getElementById('studio-root'), openDiagram);
+const dataLibrary = initDataLibrary(document.getElementById('screen-data'), bindImport, (type, settings) => {
   show('studio');
   void studio.addFromLibrary(type, settings);
-});
+}, openDiagram);
+initDiagramImport(bindImport);
 const sections = new Map([...document.querySelectorAll('.screen')].map(section =>
   [section.id.slice('screen-'.length), section]
 ));
@@ -60,7 +65,7 @@ function savePreferences() {
   }
 }
 
-function show(next, moveFocus = true) {
+function show(next, moveFocus = true, diagramSelection) {
   clearTimeout(introTimer);
   if (next === 'settings') {
     returnScreen = screen;
@@ -81,6 +86,7 @@ function show(next, moveFocus = true) {
   document.body.toggleAttribute('data-dive', scene?.setView(next === 'studio' ? 'diagrams' : next) === true);
   if (next === 'studio') studio.open();
   if (next === 'data') dataLibrary.open();
+  if (next === 'diagrams') openPhaseDiagrams(diagramSelection);
   if (moveFocus) {
     window.scrollTo(0, 0);
     sections.get(next).querySelector('h1')?.focus({preventScroll: true});

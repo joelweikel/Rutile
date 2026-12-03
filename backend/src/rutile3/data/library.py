@@ -3,11 +3,13 @@ from base64 import b64decode, b64encode
 import csv
 from io import StringIO
 import json
+from math import isfinite
 from pathlib import Path, PureWindowsPath
 import re
 
 from rutile3.data.catalog import checksum
 from rutile3.data.processing import FAMILY_SOURCES, declared_elements, find_companion, physical_source_path
+from rutile3.data.relationships import register_diagram
 from rutile3.data.workflow import SUFFIXES
 from rutile3.domain.microstructure import Microstructure
 from rutile3.jobs.storage import read_json, write_json
@@ -46,14 +48,44 @@ def reference_metadata(name, raw):
     return {"kind": "reference_table", "detail": f"{len(header)} columns"}
 
 
-def import_reference(workspace, filename, raw):
+def index_reference_diagram(catalog, key, name, value):
+    settings = value["settings"]
+    components = settings["components"]
+    conditions = [settings.get(field) for field in ("temperature_min", "temperature_max", "pressure")]
+    if (len(set(components)) == 2 and all(isinstance(item, (int, float)) and isfinite(item) for item in conditions)
+            and 0 < conditions[0] < conditions[1] and conditions[2] > 0
+            and all(isinstance(settings.get(field), int) and settings[field] > 0
+                    for field in ("composition_points", "temperature_points"))
+            and all(isinstance(cell, dict) and isinstance(cell.get("phases"), list) for cell in value["cells"])):
+        register_diagram(catalog, key, name, value, reference=True)
+
+
+def index_reference_diagrams(catalog):
+    with catalog.connect() as db:
+        indexed = {row["id"] for row in db.execute("SELECT id FROM binary_diagrams")}
+    for path in (catalog.workspace / "imports" / "references").glob("*.json"):
+        if path.stem in indexed or not CONTENT_ID.fullmatch(path.stem):
+            continue
+        try:
+            record = read_json(path)
+            if isinstance(record, dict) and record.get("kind") == "phase_diagram":
+                raw = b64decode(record["base64"], validate=True)
+                if checksum(raw) == path.stem and reference_metadata(record["name"], raw)["kind"] == "phase_diagram":
+                    index_reference_diagram(catalog, path.stem, record["name"], json.loads(raw.decode("utf-8-sig")))
+        except (ValueError, KeyError, OSError):
+            continue  # Leave unreadable and older reference files untouched.
+
+
+def import_reference(catalog, filename, raw):
     name = PureWindowsPath(filename).name
     metadata = reference_metadata(name, raw)
     key = checksum(raw)
-    folder = workspace / "imports" / "references"
+    folder = catalog.workspace / "imports" / "references"
     folder.mkdir(parents=True, exist_ok=True)
     entry = {"id": key, "name": name, **metadata}
     write_json(folder / f"{key}.json", {**entry, "base64": b64encode(raw).decode("ascii")})
+    if metadata["kind"] == "phase_diagram":
+        index_reference_diagram(catalog, key, name, json.loads(raw.decode("utf-8-sig")))
     return entry
 
 
@@ -101,10 +133,12 @@ def inventory(catalog):
             "node_type": "assessmentFile" if kind == "thermodynamic" and available else None,
         }
         assessment = assessments.pop(row["id"], None)
-        if assessment and row.get("parse_error"):
+        if assessment:
             preset, path, elements = assessment
-            entry.update(kind="thermodynamic", available=True, name=path.name, elements=elements,
-                         preset=preset, node_type="assessmentFile", detail="MatCalc preset for Alloy Studio")
+            entry.update(preset=preset, detail="MatCalc preset for Alloy Studio")
+            if row.get("parse_error"):
+                entry.update(kind="thermodynamic", available=True, name=path.name, elements=elements,
+                             node_type="assessmentFile")
         sources.append(entry)
     for key, (preset, path, elements) in assessments.items():
         sources.append({"id": key, "name": path.name, "elements": elements, "kind": "thermodynamic", "available": True,

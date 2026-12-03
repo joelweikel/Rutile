@@ -18,6 +18,7 @@ import requests
 from rutile3.api.reference_research import browser_write, research_router
 from rutile3.data import local_settings
 from rutile3.data.library import import_reference, inventory, reference
+from rutile3.data import relationships
 from rutile3.data.catalog import Catalog, PROJECT_ROOT
 from rutile3.domain.diagrams import DiagramRequest
 from rutile3.domain.mechanical import StrengthRequest, TensileRequest
@@ -38,7 +39,7 @@ from rutile3.data.processing import (
 )
 from rutile3.data.workflow import import_companion
 from rutile3.data.catalog import checksum
-from rutile3.domain.selection import Conditions, Coverage, Preference
+from rutile3.domain.selection import Conditions, Coverage, Element, Preference, System
 from rutile3.jobs.manager import JobManager
 from rutile3.jobs.storage import read_json
 from rutile3.services.selection import resolve
@@ -172,12 +173,39 @@ def source_library():
     return inventory(catalog)
 
 
+@app.get("/api/library/relationships")
+def elemental_relationships():
+    return relationships.index(catalog)
+
+
+class RelationshipPreference(System):
+    components: list[Element] = Field(min_length=2, max_length=118)
+    option: str = Field(min_length=1, max_length=72)
+    capability: Literal["thermodynamic"] = "thermodynamic"
+
+
+@app.put("/api/library/relationships/preference")
+def relationship_preference(body: RelationshipPreference):
+    try:
+        return relationships.choose(catalog, body.components, body.option)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/library/diagrams/{key}")
+def library_diagram(key: str):
+    try:
+        return Response(relationships.saved_diagram(catalog, key), media_type="application/json")
+    except (ValueError, OSError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @app.post("/api/library/references", status_code=201)
 def upload_reference(body: Upload):
     try:
         if body.encoding != "base64":
             raise ValueError("Send the original file bytes as base64.")
-        return import_reference(catalog.workspace, body.filename, b64decode(body.content, validate=True))
+        return import_reference(catalog, body.filename, b64decode(body.content, validate=True))
     except (ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -205,12 +233,21 @@ def upload(body: Upload):
 
 @app.post("/api/diagrams", status_code=202)
 def start_diagram(body: DiagramRequest):
+    return submit_diagram(body)
+
+
+@app.post("/api/workflow/binary-diagram", status_code=202)
+def studio_diagram(body: DiagramRequest):
+    return submit_diagram(body, save=True)
+
+
+def submit_diagram(body, *, save=False):
     try:
         settings = body.model_dump(mode="json")
         automatic_range = body.temperature_mode == "auto"
         selection_settings = {**settings, "temperature_min": 300, "temperature_max": 1200} if automatic_range else settings
         request = Conditions(**selection_settings, composition_mole_fraction=dict.fromkeys(body.components, (0, 1)))
-        decision = resolve(catalog, request, pending_temperature=automatic_range)
+        decision = resolve(catalog, request, pending_temperature=automatic_range, pinned_only=True)
         decision["temperature_range_pending"] = automatic_range
         key = decision["selected_id"]
         if not key:
@@ -224,7 +261,11 @@ def start_diagram(body: DiagramRequest):
         decision["source"] = {"path": str(path), "sha256": key}
         settings["database_id"] = key
         retain = path.is_relative_to(catalog.workspace.resolve() / "imports") or evidence.get("allow_managed_copy")
-        job_id = jobs.start(path, settings, decision, snapshot=raw if retain else None)
+        options = {}
+        if save:
+            options["diagram_library"] = {"database_path": str(catalog.database_path.resolve()),
+                                          "workspace": str(catalog.workspace.resolve())}
+        job_id = jobs.start(path, settings, decision, snapshot=raw if retain else None, **options)
         if body.project_id:
             catalog.save_project_selection(body.project_id, body.components, request.capability, key)
         return {"id": job_id}

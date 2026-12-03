@@ -14,14 +14,51 @@
 .data-panel h2 { scroll-margin-top: 12px; }
 .data-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .data-panel { padding: clamp(12px, 2vw, 21px); min-width: 0; }
+.data-panel { background: linear-gradient(150deg, #222831, #14191f 63%, #10151b); backdrop-filter: none; }
+.data-panel::after { content: none; }
 .data-panel-heading { margin-bottom: 14px; }
+.data-elements { margin-bottom: 18px; }
+.data-periodic-scroll { overflow-x: auto; padding: 4px; }
+.data-periodic {
+  display: grid; grid-template-columns: repeat(18, minmax(0, 1fr)); gap: clamp(3px, .45vw, 7px);
+  min-width: 614px;
+}
+.data-periodic button {
+  aspect-ratio: 1; width: 100%; min-height: 30px; max-height: 52px; padding: 0;
+  border: 1px solid #6d8097; border-radius: 6px; font-size: clamp(.75rem, 1.25vw, 1rem); font-weight: 650;
+}
+.data-periodic .data-f-element { margin-top: 3px; }
+.data-periodic button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #fff; border-color: #fff; }
+.data-periodic button:focus-visible { position: relative; outline-offset: 2px; z-index: 1; }
+.data-element-footer, .data-selected-elements, .data-pagination { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.data-element-footer { justify-content: space-between; }
+.data-element-footer .fine { margin-block: 6px; }
+.data-element-scale { display: flex; gap: 6px; align-items: center; }
+.data-element-scale i { width: 42px; height: 7px; border-radius: 4px; background: linear-gradient(to right, #aedeff, #163991); }
+.data-selected-elements:empty { display: none; }
+.data-selected-elements .secondary { margin: 0; padding-block: 5px; }
 .data-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .75fr); gap: 10px; }
 .data-panel label { display: grid; gap: 5px; color: #c8d8ec; font-size: .88rem; }
 .data-panel input, .data-panel select { width: 100%; min-width: 0; }
 .data-status { min-height: 1.25em; margin: 10px 0 0; }
 .data-group { margin-top: 14px; }
 .data-group h3 { margin: 0 0 5px; color: #b9d5ef; font: 600 .9rem system-ui, sans-serif; }
-.data-group ul, .data-dialog ul { list-style: none; margin: 0; padding: 0; }
+.data-group ul, .data-dialog ul, .data-source-section ul { list-style: none; margin: 0; padding: 0; }
+.data-source-section { border-top: 1px solid #94b2d12a; }
+.data-source-section > summary, .data-relationship > summary { color: var(--ink); font-size: .95rem; font-weight: 650; }
+.data-source-section > summary span, .data-relationship > summary span { margin-inline-start: 7px; color: var(--muted); font-size: .75rem; font-weight: 400; }
+.data-relationship { border-top: 1px solid #94b2d128; padding-inline-start: 12px; }
+.data-versions { margin: 2px 0 12px; }
+.data-versions li + li { margin-top: 4px; }
+.data-version {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  text-align: start; border: 1px solid #576575; border-radius: 8px; background: #252c35; color: #c9cdd4;
+}
+.data-version:hover { border-color: #a8bdd1; }
+.data-version[aria-pressed="true"] { background: #f2f6fb; border-color: #fff; color: #131c28; }
+.data-version small { display: block; margin-top: 3px; }
+.data-prefer-label { flex: 0 0 auto; font-size: .75rem; }
+.data-pagination { justify-content: space-between; margin-bottom: 10px; }
 .data-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;
   padding: 9px 0; border-top: 1px solid #94b2d12a; overflow-wrap: anywhere;
@@ -53,6 +90,13 @@
 .data-dialog li { display: grid; gap: 4px; padding: 10px 0; border-bottom: 1px solid #94b2d140; overflow-wrap: anywhere; }
 .data-import-error { color: #ffc3bc; }
 .data-dialog-actions { display: flex; gap: 8px; justify-content: end; }
+.data-dialog-actions :is(.primary, .secondary) { width: auto; margin: 0; }
+.diagram-setup-heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.diagram-setup-heading .secondary { width: auto; margin: 0; }
+.diagram-search-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
+.diagram-search-row .small-button { min-width: 40px; font-size: 1rem; }
+.diagram-elements { width: min(1060px, calc(100% - 28px)); }
+.diagram-screen.data-dragging .setup { outline: 2px dashed #abe1ff; outline-offset: 4px; }
 @media (max-width: 740px) {
   .data-jump { display: flex; gap: 8px; margin-bottom: 13px; }
   .data-layout { grid-template-columns: minmax(0, 1fr); }

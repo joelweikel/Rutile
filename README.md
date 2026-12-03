@@ -59,10 +59,10 @@ and reload the browser to pick up the update.
 
 ## Data library
 
-Open **Data** from the main menu to browse sources and the Alloy Studio node
-catalog. Drop a file or choose **Import files** to review its category before
-importing. **Add to Studio** inserts a compatible source or node into the current
-workflow. [Supported formats and source folders](docs/database-management.md)
+Open **Data** to browse elemental relationships on the periodic table. Expand
+a relationship to choose the preferred assessment or saved diagram. Drop a
+file or choose **Import files** to review it before importing. Phase Diagrams
+and Alloy Studio use the same catalog. [Supported formats and source folders](docs/database-management.md)
 
 Try a ternary equilibrium schedule with the included
 [Cu–Ni–Sn example](examples/README.md#cunisn).
@@ -79,8 +79,10 @@ The starter has separate **Thermodynamic File**, **Mobility File**, and
 ![Alloy Studio workflow with typed connections and the Inspector](docs/images/alloy-studio-workflow.webp)
 
 Right-click the canvas to add a node. Drag from either end of a wire into
-open space to search for compatible nodes and connect your selection. Starting
-from an input shows nodes that can supply it. The wire snaps to compatible
+open space to search for compatible nodes and connect your selection. Dragging
+from an Assessment input lists files for the connected composition first.
+The **Binary Phase Diagram** node maps a two-element composition and saves
+the result to Data. The wire snaps to compatible
 pins on existing nodes. Select a node and press
 **X**, **Delete**, or **Backspace** to remove it. Right-click a wire to
 disconnect it or double-click it to add a draggable reroute dot. Use
@@ -113,12 +115,6 @@ microstructure and is not connected to the composition or precipitation nodes.
 Changing composition or schedule does not update its result. For another
 condition, supply a matching microstructure and calibration.
 [Aluminum models and data requirements](docs/aluminum-family-modeling.md)
-
-Open **Mechanical properties** from the main menu to analyze a tensile trace,
-calculate random-FCC solid-solution strengthening, or retrieve reported Al and
-steel strengths by composition and processing class. NiCoCr and CoCrFeNiPd
-reference calculations include comparisons with independent tensile measurements.
-[Methods, inputs and limits](docs/mechanical-properties.md)
 
 **Project → Guided setup → Optimize alloy** collects goals and limits but
 currently runs only a nominal equilibrium phase simulation; it does not
@@ -180,8 +176,8 @@ requires an API key. Results show the source and coverage of each estimate.
 
 ## Try the included refractory phase diagram
 
-Upload the included [ReW-00Liu-LB.tdb](examples/ReW-00Liu-LB.tdb)
-under **Thermodynamic file**. Rutile selects Re and W automatically. Keep the
+Open **Phase Diagrams**, select **Import**, and import
+[ReW-00Liu-LB.tdb](examples/ReW-00Liu-LB.tdb). Rutile selects Re–W. Keep the
 **Auto** temperature range, **101,325 Pa**, and **Detailed** quality. The
 gradients show molar phase amounts in coexisting regions. Liquid is black.
 When the continuation solver falls back to hull mapping, the Gibbs-energy hull

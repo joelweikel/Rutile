@@ -1,59 +1,143 @@
+import {studioApi, studioPost} from './api.js';
 import {nodeLibrary} from './alloy-graph.js';
-import {studioApi, studioPost} from './alloy-runs.js';
-import {sourceFormat, uploadSource} from './source-files.js';
+import {periodicTable} from './periodic-table.js';
+import {elementSymbol, systemLabel, thermodynamicLibrary} from './thermodynamic-library.js';
 
 const categories = {
-  thermodynamic: 'Thermodynamic assessments',
+  thermodynamic: 'Thermodynamic Assessments',
   mobility: 'Mobility data',
   physical: 'Physical data',
-  phase_diagram: 'Phase diagrams',
+  phase_diagram: 'Phase diagram files',
   microstructure: 'Microstructure',
   reference_table: 'Reference tables',
   unclassified: 'Other CALPHAD files',
 };
+const coverageLabels = {parameters: 'Gibbs parameters', endmembers: 'Gibbs endmembers', extrapolated: 'Extrapolated system'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 
-export function initDataLibrary(root, openNode) {
+export function initDataLibrary(root, bindImport, openNode, openDiagram) {
   const find = id => root.querySelector(`#data-${id}`);
-  const files = find('files'), dialog = find('import-dialog'), importList = find('import-list');
-  const confirm = find('import-confirm'), cancel = find('import-cancel'), importStatus = find('import-status');
   const sourceList = find('source-list'), sourceSearch = find('source-search'), category = find('source-kind');
   const nodeList = find('node-list'), nodeSearch = find('node-search');
-  const status = find('status'), scanButton = find('scan');
+  const status = find('status'), scanButton = find('scan'), assessmentList = find('assessments');
+  const groups = {binary: find('binary'), higher: find('higher')};
   const registerButton = find('root-form').querySelector('button');
-  let sources = [], pending = [], scanning = false, opened = false, importing = false, revision = 0;
+  const selected = new Set(), expanded = new Set();
+  const pages = {assessment: 0, binary: 0, higher: 0};
+  let sources = [], revision = 0, matches = [], preferring = false;
 
+  const colorTable = periodicTable(find('periodic'), changeSelection);
   category.insertAdjacentHTML('beforeend', Object.entries(categories).map(([key, label]) =>
     `<option value="${key}">${label}</option>`).join(''));
 
+  function page(name, rows, render) {
+    const size = 36, last = Math.max(0, Math.ceil(rows.length / size) - 1);
+    const index = pages[name] = Math.min(last, pages[name]);
+    const items = rows.slice(index * size, (index + 1) * size);
+    return `<ul>${items.map(render).join('')}</ul>${last ? `<div class="data-pagination">
+      <button class="secondary" type="button" data-page="${name}" data-step="-1" ${index ? '' : 'disabled'}>Previous</button>
+      <span class="fine">${index * size + 1}–${index * size + items.length} of ${rows.length}</span>
+      <button class="secondary" type="button" data-page="${name}" data-step="1" ${index < last ? '' : 'disabled'}>Next</button>
+    </div>` : ''}`;
+  }
+
+  function sourceRow([index, row]) {
+    const details = [row.elements?.map(elementSymbol).join(' · '), row.detail, row.available ? '' : 'Source unavailable'].filter(Boolean);
+    return `<li class="data-row"><details>
+      <summary>${escape(row.name)}</summary>
+      <div class="fine"><code>${escape(row.id)}</code>
+      ${(row.locations || []).map(location => `<p>${escape(location.path)}${location.available ? '' : ' · Unavailable'}</p>`).join('')}
+      ${row.parse_error ? `<p>${escape(row.parse_error)}</p>` : ''}</div></details>
+      ${details.length ? `<p class="fine">${escape(details.join(' · '))}</p>` : ''}
+      <div class="data-row-actions">
+      ${row.node_type ? `<button class="secondary" type="button" data-use-source="${index}">Add to Studio</button>` : ''}
+      ${row.reference ? `<a href="/api/library/references/${encodeURIComponent(row.id)}" download>Download original</a>` : ''}
+      </div></li>`;
+  }
+
   function renderSources() {
     const query = sourceSearch.value.trim().toLowerCase();
-    const groups = new Map();
+    const byKind = new Map();
     for (const [index, row] of sources.entries()) {
       if (category.value && category.value !== row.kind) continue;
-      const hints = [row.name, ...(row.elements || [])];
-      if (query && !hints.some(value => value.toLowerCase().includes(query))) continue;
-      if (!groups.has(row.kind)) groups.set(row.kind, []);
-      groups.get(row.kind).push([index, row]);
+      if (query && ![row.name, ...(row.elements || [])].some(value => value.toLowerCase().includes(query))) continue;
+      if (!byKind.has(row.kind)) byKind.set(row.kind, []);
+      byKind.get(row.kind).push([index, row]);
     }
+    const entries = byKind.get('thermodynamic') || [];
+    assessmentList.hidden = Boolean(category.value && category.value !== 'thermodynamic');
+    find('assessment-count').textContent = entries.length.toLocaleString();
+    find('assessment-list').innerHTML = assessmentList.open ?
+      (entries.length ? page('assessment', entries, sourceRow) : '<p class="fine">No matching assessments.</p>') : '';
     sourceList.innerHTML = Object.entries(categories).map(([kind, label]) => {
-      const entries = groups.get(kind);
-      if (!entries?.length) return '';
-      return `<section class="data-group"><h3>${label}</h3><ul>${entries.map(([index, row]) => {
-        const details = [row.elements?.join(' · '), row.detail, row.available ? '' : 'Source unavailable'].filter(Boolean);
-        return `<li class="data-row"><details>
-          <summary>${escape(row.name)}</summary>
-          <div class="fine"><code>${escape(row.id)}</code>
-          ${(row.locations || []).map(location => `<p>${escape(location.path)}${location.available ? '' : ' · Unavailable'}</p>`).join('')}
-          ${row.parse_error ? `<p>${escape(row.parse_error)}</p>` : ''}</div></details>
-          ${details.length ? `<p class="fine">${escape(details.join(' · '))}</p>` : ''}
-          <div class="data-row-actions">
-          ${row.node_type ? `<button class="secondary" type="button" data-use-source="${index}">Add to Studio</button>` : ''}
-          ${row.reference ? `<a href="/api/library/references/${encodeURIComponent(row.id)}" download>Download original</a>` : ''}
-          </div></li>`;
-      }).join('')}</ul></section>`;
-    }).join('') || '<p class="fine">No matching sources.</p>';
+      const list = byKind.get(kind);
+      return kind === 'thermodynamic' || !list?.length ? '' :
+        `<section class="data-group"><h3>${label}</h3><ul>${list.map(sourceRow).join('')}</ul></section>`;
+    }).join('');
+  }
+
+  function versions(row) {
+    const {assessments} = thermodynamicLibrary.snapshot;
+    const options = [
+      ...row.assessments.map(item => [item.id, assessments.get(item.id).label, coverageLabels[item.coverage]]),
+      ...row.diagrams.map(item => [item.id, item.label, [
+        item.source_name,
+        Number.isFinite(item.temperature_min) ? `${item.temperature_min}–${item.temperature_max} K` : '',
+        Number.isFinite(item.pressure) ? `${item.pressure} Pa` : '',
+        item.samples ? `${item.samples.toLocaleString()} checks` : '',
+        item.mapping_status && item.mapping_status !== 'completed' ? `${item.mapping_status} map` : '',
+      ].filter(Boolean).join(' · ')]),
+    ];
+    options.sort(([id], [other]) => Number(other === row.preferred_id) - Number(id === row.preferred_id));
+    return `<ul>${options.map(([id, name, detail]) => `<li>
+      <button type="button" class="data-version" data-prefer="${escape(id)}" aria-pressed="${id === row.preferred_id}">
+        <span><strong>${escape(name)}</strong>${detail ? `<small>${escape(detail)}</small>` : ''}</span>
+        <span class="data-prefer-label">${id === row.preferred_id ? 'Preferred' : 'Set preferred'}</span>
+      </button></li>`).join('')}</ul>${row.components.length === 2 ?
+      `<button type="button" class="secondary" data-open-diagram>Open in Phase Diagrams</button>` : ''}`;
+  }
+
+  function relationshipRow(row) {
+    const count = row.assessments.length + row.diagrams.length;
+    const open = expanded.has(row.id);
+    return `<li><details class="data-relationship" data-relationship="${escape(row.id)}" ${open ? 'open' : ''}>
+      <summary>${systemLabel(row.components)} <span>${count} ${count === 1 ? 'version' : 'versions'}</span></summary>
+      <div class="data-versions">${open ? versions(row) : ''}</div></details></li>`;
+  }
+
+  function renderRelationships() {
+    for (const [kind, group] of Object.entries(groups)) {
+      const rows = matches.filter(row => (row.components.length === 2) === (kind === 'binary'));
+      find(`${kind}-count`).textContent = rows.length.toLocaleString();
+      find(`${kind}-list`).innerHTML = group.open ?
+        (rows.length ? page(kind, rows, relationshipRow) : '<p class="fine">No matching relationships.</p>') : '';
+    }
+  }
+
+  function renderElements() {
+    const active = [...selected];
+    matches = [...thermodynamicLibrary.snapshot.relationships.values()].filter(
+      row => active.every(symbol => row.components.includes(symbol)));
+    const counts = new Map();
+    for (const row of matches) for (const symbol of row.components) counts.set(symbol, (counts.get(symbol) || 0) + 1);
+    colorTable(counts, selected);
+    find('clear-elements').disabled = !selected.size;
+    find('element-status').textContent = `${matches.length.toLocaleString()} ${matches.length === 1 ? 'relationship' : 'relationships'}${selected.size ? ` containing ${systemLabel([...selected].sort())}` : ''}`;
+    find('selected-elements').innerHTML = [...selected].map(symbol => `<button class="secondary" type="button"
+      data-unselect-element="${symbol}" aria-label="Remove ${elementSymbol(symbol)}">${elementSymbol(symbol)} <span aria-hidden="true">×</span></button>`).join('');
+    renderRelationships();
+  }
+
+  function changeSelection(symbol) {
+    if (selected.has(symbol)) selected.delete(symbol);
+    else selected.add(symbol);
+    pages.binary = pages.higher = 0;
+    expanded.clear();
+    renderElements();
+    if (selected.size) for (const [kind, group] of Object.entries(groups)) {
+      if (matches.some(row => (row.components.length === 2) === (kind === 'binary'))) group.open = true;
+    }
   }
 
   function renderNodes() {
@@ -68,7 +152,7 @@ export function initDataLibrary(root, openNode) {
     }).join('') || '<p class="fine">No matching nodes.</p>';
   }
 
-  async function refresh() {
+  async function refreshSources() {
     const request = ++revision;
     const result = await studioApi('/api/library');
     if (request !== revision) return;
@@ -77,72 +161,6 @@ export function initDataLibrary(root, openNode) {
     find('findings').innerHTML = result.findings.length ? `<h3>Scan findings</h3><ul>${result.findings.map(item =>
       `<li>${escape(item.path)} · ${escape(item.message)}</li>`).join('')}</ul>` : '';
     renderSources();
-  }
-
-  async function scan() {
-    if (scanning) return;
-    scanning = true;
-    scanButton.disabled = true;
-    registerButton.disabled = true;
-    status.textContent = 'Scanning source folders…';
-    try {
-      let result = await studioPost('/api/databases/scan', {});
-      await refresh();
-      while (result.state === 'running') {
-        status.textContent = `Scanning · ${result.processed} files checked`;
-        await new Promise(resolve => setTimeout(resolve, 400));
-        result = await studioApi('/api/databases/scan');
-      }
-      await refresh();
-      status.textContent = result.state === 'failed' ? result.error : `${sources.length} sources in the library`;
-    } catch (error) { status.textContent = error.message; }
-    finally { scanning = false; scanButton.disabled = false; registerButton.disabled = false; }
-  }
-
-  function renderImport() {
-    importList.innerHTML = pending.map(item => `<li><strong>${escape(item.file.name)}</strong>
-      <span class="${item.error ? 'data-import-error' : 'fine'}">${escape(item.error || item.status || item.label)}</span></li>`).join('');
-    confirm.disabled = importing || !pending.some(item => item.role && !item.error && !item.status);
-    cancel.disabled = importing;
-  }
-
-  async function stage(selected) {
-    if (!selected.length || importing || dialog.open) return;
-    pending = Array.from(selected, file => ({file, label: 'Identifying format…'}));
-    importStatus.textContent = '';
-    renderImport();
-    dialog.showModal();
-    await Promise.all(pending.map(async item => {
-      try { [item.role, item.label] = await sourceFormat(item.file); }
-      catch (error) { item.error = error.message; }
-    }));
-    if (dialog.open) renderImport();
-  }
-
-  async function importFiles() {
-    if (importing) return;
-    importing = true;
-    importStatus.textContent = 'Importing files…';
-    renderImport();
-    let count = 0;
-    for (const item of pending.filter(item => item.role && !item.error && !item.status)) {
-      try {
-        await uploadSource(item.file, item.role);
-        item.status = 'Imported';
-        count++;
-      } catch (error) { item.error = error.message; }
-      renderImport();
-    }
-    importing = false;
-    renderImport();
-    const message = `${count} ${count === 1 ? 'file' : 'files'} imported`;
-    if (pending.some(item => item.error)) {
-      importStatus.textContent = message;
-      cancel.textContent = 'Close';
-      cancel.focus();
-    } else dialog.close();
-    try { await refresh(); status.textContent = message; }
-    catch (error) { status.textContent = `${message}. ${error.message}`; }
   }
 
   async function useSource(index) {
@@ -157,57 +175,98 @@ export function initDataLibrary(root, openNode) {
     }
   }
 
-  find('import').addEventListener('click', () => files.click());
-  files.addEventListener('change', () => { void stage(files.files); files.value = ''; });
-  scanButton.addEventListener('click', scan);
-  sourceSearch.addEventListener('input', renderSources);
-  category.addEventListener('change', renderSources);
+  const showError = error => { status.textContent = error.message; };
+  bindImport(root, find('import'), (imported, message) => {
+    status.textContent = message;
+    if (imported.length) void refreshSources().catch(showError);
+  });
+  thermodynamicLibrary.subscribe(renderElements);
+  thermodynamicLibrary.subscribeScan(state => {
+    scanButton.disabled = registerButton.disabled = state.state === 'running';
+    if (state.state === 'running') status.textContent = `Scanning · ${state.processed} files checked`;
+    else if (state.state === 'failed') status.textContent = state.error;
+    else if (state.state === 'completed' && !root.hidden) {
+      void refreshSources().then(() => { status.textContent = `${sources.length} sources in the library`; }).catch(showError);
+    }
+  });
+
+  scanButton.addEventListener('click', () => { void thermodynamicLibrary.scan().catch(showError); });
+  for (const control of [sourceSearch, category]) control.addEventListener('input', () => {
+    pages.assessment = 0;
+    renderSources();
+  });
+  assessmentList.addEventListener('toggle', renderSources);
+  for (const group of Object.values(groups)) group.addEventListener('toggle', event => {
+    if (event.target === group) {
+      renderRelationships();
+    } else if (event.target.matches('[data-relationship]')) {
+      const details = event.target, id = details.dataset.relationship;
+      if (details.open) {
+        expanded.add(id);
+        const destination = details.querySelector('.data-versions');
+        if (!destination.children.length) destination.innerHTML = versions(thermodynamicLibrary.snapshot.relationships.get(id));
+      } else expanded.delete(id);
+    }
+  }, true);
   nodeSearch.addEventListener('input', renderNodes);
-  cancel.addEventListener('click', () => dialog.close());
-  confirm.addEventListener('click', importFiles);
-  dialog.addEventListener('close', () => { cancel.textContent = 'Cancel'; find('import').focus(); });
-  dialog.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
-  dialog.addEventListener('cancel', event => { if (importing) event.preventDefault(); });
+  find('clear-elements').addEventListener('click', () => {
+    selected.clear();
+    expanded.clear();
+    pages.binary = pages.higher = 0;
+    renderElements();
+    find('periodic').querySelector('[tabindex="0"]').focus();
+  });
   find('root-form').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
     try {
       await studioPost('/api/databases/roots', {path: form.elements.path.value.trim()});
       form.reset();
-      await scan();
-    } catch (error) { status.textContent = error.message; }
+      await thermodynamicLibrary.scan();
+    } catch (error) { showError(error); }
   });
-  root.addEventListener('click', event => {
-    const jump = event.target.closest('[data-data-jump]');
-    if (jump) {
-      const heading = find(jump.dataset.dataJump);
+  root.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const data = button.dataset;
+    if (data.dataJump) {
+      const heading = find(data.dataJump);
       heading.scrollIntoView({block: 'start'});
       heading.focus({preventScroll: true});
-      return;
+    } else if (data.useNode) openNode(data.useNode);
+    else if (data.useSource) void useSource(Number(data.useSource)).catch(showError);
+    else if (data.unselectElement) {
+      changeSelection(data.unselectElement);
+      find('periodic').querySelector(`[data-element="${data.unselectElement}"]`).focus();
+    } else if (data.page) {
+      pages[data.page] += Number(data.step);
+      if (data.page === 'assessment') renderSources();
+      else renderRelationships();
+      find(`${data.page}-list`).querySelector('[data-page]:not(:disabled)')?.focus();
+    } else if (data.prefer || Object.hasOwn(data, 'openDiagram')) {
+      const id = button.closest('[data-relationship]').dataset.relationship;
+      const relationship = thermodynamicLibrary.snapshot.relationships.get(id);
+      if (!data.prefer) openDiagram(id);
+      else if (!preferring && data.prefer !== relationship.preferred_id) {
+        preferring = true;
+        try {
+          await thermodynamicLibrary.prefer(relationship, data.prefer);
+          status.textContent = `Preference saved for ${systemLabel(relationship.components)}`;
+          if (!root.hidden && document.activeElement === document.body) {
+            find(`${relationship.components.length === 2 ? 'binary' : 'higher'}-list`)
+              .querySelector(`[data-relationship="${id}"] [aria-pressed="true"]`)?.focus();
+          }
+        } catch (error) { showError(error); }
+        finally { preferring = false; }
+      }
     }
-    const button = event.target.closest('[data-use-node], [data-use-source]');
-    if (button?.dataset.useNode) openNode(button.dataset.useNode);
-    else if (button) void useSource(Number(button.dataset.useSource)).catch(error => { status.textContent = error.message; });
-  });
-  root.addEventListener('dragover', event => {
-    if (!event.dataTransfer.types.includes('Files')) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-    root.classList.add('data-dragging');
-  });
-  root.addEventListener('dragleave', event => {
-    if (!root.contains(event.relatedTarget)) root.classList.remove('data-dragging');
-  });
-  root.addEventListener('drop', event => {
-    event.preventDefault();
-    root.classList.remove('data-dragging');
-    void stage(event.dataTransfer.files);
   });
   renderNodes();
+  renderElements();
   return {
     open() {
-      if (!opened) { opened = true; void scan(); }
-      else void refresh().catch(error => { status.textContent = error.message; });
+      void thermodynamicLibrary.open().catch(showError);
+      void refreshSources().catch(showError);
     },
   };
 }

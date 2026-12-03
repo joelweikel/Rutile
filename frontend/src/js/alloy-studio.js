@@ -10,6 +10,8 @@ import {appearancePaletteKey, colorPhaseKey, phaseColorLimit, phaseColorRecord, 
 import {opticalResultMarkup, opticalScreenMarkup, spectralMatrixColors} from './alloy-optical.js';
 import {optimizationUnit, optimizationValue, renderOptimizationPlot} from './alloy-optimizer-plot.js';
 import {initProcessingEvents, processingScheduleMarkup, renderSchedulePlot, restoreScheduleEvents, scheduleIssue, schedulePoints} from './processing-events.js';
+import {elementOptions} from './periodic-table.js';
+import {systemKey, systemLabel, thermodynamicLibrary} from './thermodynamic-library.js';
 
 const storageKey = 'rutile.alloy-studio.v1';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character =>
@@ -19,6 +21,29 @@ const fileKinds = {
   assessmentFile: ['assessment', '.tdb,.tbd'], physicalFile: ['physical', '.pdb'], mobilityFile: ['mobility', '.ddb'],
 };
 const variableKinds = {assessmentFile: 'TDB', mobilityFile: 'DDB', physicalFile: 'PDB', phaseData: 'Phase'};
+
+function assessmentGroups(components) {
+  const {assessments, relationships} = thermodynamicLibrary.snapshot;
+  const relationship = relationships.get(systemKey(components));
+  const linked = new Map(relationship?.assessments.map(item => [item.id, item.coverage]));
+  const preferred = relationship?.preferred_assessment_id;
+  const related = [], others = [];
+  const choices = [...assessments.values()].sort((a, b) => a.name.localeCompare(b.name));
+  for (const value of choices) {
+    const item = {...value, preferred: value.id === preferred, coverage: linked.get(value.id)};
+    (item.coverage ? related : others).push(item);
+  }
+  related.sort((a, b) => Number(b.preferred) - Number(a.preferred) ||
+    Number(a.coverage === 'extrapolated') - Number(b.coverage === 'extrapolated'));
+  return [
+    {id: 'relevant', label: components.length ? `Assessments for ${systemLabel(components)}` : 'Thermodynamic assessments', choices: related},
+    {id: 'other', label: components.length ? 'Other assessments' : 'Thermodynamic assessments', choices: others},
+  ];
+}
+
+function assessmentTitle(item) {
+  return [item.label, item.preferred ? 'Preferred' : '', item.coverage === 'extrapolated' ? 'Extrapolated' : ''].filter(Boolean).join(' · ');
+}
 
 function savedWorkspace() {
   try {
@@ -51,6 +76,12 @@ function resultMarkup(node, saved, appearance) {
   if (node.type === 'solidification') return solidificationMarkup(result.solidification);
   if (node.type === 'aluminumMechanical') return mechanicalMarkup(result);
   if (node.type === 'optimizer') return optimizationMarkup(result);
+  if (node.type === 'binaryDiagram') {
+    const {components, temperature_min, temperature_max, pressure} = result.settings;
+    return `<p>${systemLabel(components)} · ${format(temperature_min)}–${format(temperature_max)} K · ${format(pressure)} Pa</p>
+      ${result.mapping_status !== 'completed' ? `<p class="fine">Boundary coverage is ${esc(result.mapping_status)}.</p>` : ''}
+      <button type="button" class="secondary" data-view-binary>Open in Phase Diagrams</button>`;
+  }
   if (['viewer', 'equilibrium', 'phaseAssignment'].includes(node.type)) return phaseTable(result);
   if (node.type === 'density') {
     const properties = result.properties;
@@ -199,7 +230,7 @@ function inlineFields(node) {
   const settings = node.settings;
   const input = (key, label, type, attributes) => `<label><span>${label}</span>
     <input data-field="${key}" type="${type}" ${attributes} value="${esc(settings[key])}"></label>`;
-  if (node.type === 'composition') return selectField(settings, 'base', 'Base element', [...families, 'AU', 'CU', 'GA', 'ZN'].sort().map(key => [key, key])) +
+  if (node.type === 'composition') return selectField(settings, 'base', 'Base element', elementOptions) +
     input('element', 'Addition element', 'text', 'maxlength="2" spellcheck="false"') +
     input('amount', 'Addition (%)', 'number', 'step="any" min="0" max="100"') +
     selectField(settings, 'basis', 'Composition basis', [['mass', 'wt%'], ['atomic', 'at%']]) +
@@ -207,7 +238,7 @@ function inlineFields(node) {
   return '';
 }
 
-function settingsMarkup(node, catalog) {
+function settingsMarkup(node, catalog, components) {
   const s = node.settings;
   const fields = inlineFields(node);
   if (node.type === 'composition') return fields + `<label>Additional elements in the same basis
@@ -228,10 +259,23 @@ function settingsMarkup(node, catalog) {
         const source = catalog?.sources.find(item => item.family === key);
         return [key, source?.[role === 'assessment' ? 'thermodynamic' : 'mobility'] || `MatCalc ${key}`];
       });
-    return selectField(s, 'preset', 'File preset', [['', s.file ? 'Uploaded file' : 'Select a file preset'], ...available]) +
+    const library = role === 'assessment' ? assessmentGroups(components).filter(group => group.choices.length) : [];
+    const choices = library.length ? `<label>Library assessment
+      <select data-assessment-file><option value="">Choose an assessment</option>${library.map(group =>
+        `<optgroup label="${esc(group.label)}">${group.choices.map(item =>
+          `<option value="${item.id}" ${s.file?.id === item.file_id ? 'selected' : ''}>${esc(assessmentTitle(item))}</option>`).join('')}</optgroup>`).join('')}
+      </select></label>` : '';
+    return choices + selectField(s, 'preset', 'File preset', [['', s.file ? 'Selected file' : 'Select a file preset'], ...available]) +
       `<label>Upload file<input type="file" data-source-file accept="${accept}"></label>
       ${s.file ? `<p>${esc(s.file.name)}</p><code>${esc(s.file.id)}</code>` : ''}`;
   }
+  if (node.type === 'binaryDiagram') return selectField(s, 'temperatureMode', 'Temperature range',
+    [['manual', 'Manual limits'], ['auto', 'Auto · melting range + 30 K']]) +
+    (s.temperatureMode === 'auto' ? '' : `<label>Minimum (K)<input data-field="minimum" type="number" min="1" max="6000" value="${s.minimum}"></label>
+      <label>Maximum (K)<input data-field="maximum" type="number" min="1" max="6000" value="${s.maximum}"></label>`) +
+    `<label>Pressure (Pa)<input data-field="pressure" type="number" min="1" max="1000000000" step="any" value="${s.pressure}"></label>` +
+    selectField(s, 'resolution', 'Diagram quality', [['31,25,120', 'Quick · 775 checks'], ['51,41,200', 'Balanced · 2,091 checks'],
+      ['81,61,320', 'Detailed · 4,941 checks'], ['101,101,640', 'Fine · 10,201 checks']]);
   if (node.type === 'phaseData') return phaseDataMarkup(s, esc);
   if (node.type === 'optimizer') return `<label>Vary addition
       <input data-field="element" maxlength="2" spellcheck="false" value="${esc(s.element)}"></label>
@@ -287,7 +331,7 @@ function settingsMarkup(node, catalog) {
   return '';
 }
 
-export function initAlloyStudio(root) {
+export function initAlloyStudio(root, openDiagram) {
   const saved = savedWorkspace();
   let graph = saved.graph, selected = graph.nodes.find(node => node.type === 'composition')?.id;
   let busy = false, opened = false, sourceCatalog, camera = {x: 24, y: 24, scale: 1};
@@ -440,6 +484,7 @@ export function initAlloyStudio(root) {
     if (stored && !current) return {text: 'Stale result', state: 'stale'};
     if (current) {
       const result = current.result;
+      if (node.type === 'binaryDiagram') return {text: 'Saved to Data', state: result.mapping_status === 'completed' ? 'complete' : 'coverage'};
       if (node.type === 'optimizer') return result.best ?
         {text: `${format(optimizationValue(result.best, result.settings))} ${optimizationUnit(result.settings)} · ${result.state === 'partial' ? 'partial coverage' : 'best sampled'}`,
           state: 'complete'} : {text: 'No usable candidate', state: 'unavailable'};
@@ -622,7 +667,7 @@ export function initAlloyStudio(root) {
     action('run').disabled = busy;
     action('cancel').hidden = !busy;
     action('undo-remove').disabled = busy;
-    for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-disconnect], [data-remove], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) {
+    for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-assessment-file], [data-disconnect], [data-remove], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) {
       control.disabled = busy;
     }
     for (const key of ['starter', 'optimization-starter', 'blank']) action(key).disabled = busy;
@@ -673,9 +718,10 @@ export function initAlloyStudio(root) {
     const override = node.type === 'composition' && runs.upstream(node, 'candidate');
     const seed = node.type === 'optimizer' && runs.upstream(node, 'composition');
     const manualSeed = seed?.type === 'composition' && !runs.upstream(seed, 'candidate');
+    const context = node.type === 'assessmentFile' ? compositionContext(byId(outgoing.find(edge => edge[3] === 'assessment')?.[2])) : [];
     const settings = override ? `<p>Using Best Composition from ${esc(title(override))}.</p>` :
       node.type === 'phaseColors' ? phaseColorsMarkup(node.settings, connectedPhaseKeys(node), esc)
-      : settingsMarkup(node, sourceCatalog);
+      : settingsMarkup(node, sourceCatalog, context);
     const appearance = viewerAppearance(node);
     const assignment = node.type === 'phaseAssignment' ? runs.current(node) : null;
     const missing = researchTargets(assignment?.result.phase_set).length;
@@ -733,7 +779,7 @@ export function initAlloyStudio(root) {
       microstructureResize = new ResizeObserver(drawMicrostructureSample);
       microstructureResize.observe(canvas);
     }
-    if (busy) for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-precipitation-file], [data-microstructure-file], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) control.disabled = true;
+    if (busy) for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-assessment-file], [data-precipitation-file], [data-microstructure-file], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) control.disabled = true;
     if (node.type === 'optimizer') renderOptimizerPlots(node);
     refreshPinHints();
   }
@@ -991,11 +1037,17 @@ export function initAlloyStudio(root) {
     if (restoreFocus) viewport.focus();
   }
 
+  function compositionContext(node) {
+    try { return node ? runs.compositionElements(node) : []; }
+    catch { return []; }
+  }
+
   function filterLibrary() {
     const from = menuState?.from;
     const query = search.value.trim().toLowerCase();
-    matches.innerHTML = nodeLibrary.map(group => {
-      const buttons = group.nodes.flatMap(([key, operation]) => {
+    const groups = nodeLibrary.map(group => ({
+      ...group,
+      buttons: group.nodes.flatMap(([key, operation]) => {
         const ports = from ? Object.entries((from.direction === 'input' ? operation.outputs : operation.inputs) || {})
           .filter(([pin, port]) => port.type === from.type &&
             (from.direction === 'input' ? from.pin !== 'candidate' || key === 'optimizer' :
@@ -1003,9 +1055,25 @@ export function initAlloyStudio(root) {
         return (operation.title.toLowerCase().includes(query) || key.toLowerCase().includes(query))
           ? ports.map(([pin, port]) => `<button type="button" data-add="${key}" data-to-pin="${pin}">${operation.title}${port ? ` · ${port.label}` : ''}</button>`)
           : [];
-      }).join('');
-      return buttons ? `<details ${query ? 'open' : ''}><summary>${group.label}</summary>${buttons}</details>` : '';
-    }).join('') || '<p class="fine">No matching nodes</p>';
+      }),
+    }));
+    if (from?.direction === 'input' && from.type === 'assessment') {
+      const catalog = assessmentGroups(compositionContext(byId(from.id))).map(group => ({
+        ...group,
+        buttons: group.choices.filter(item => [assessmentTitle(item), systemLabel(item.elements)].some(
+          text => text.toLowerCase().includes(query))).map(item => `<button type="button" data-add="assessmentFile"
+            data-to-pin="file" data-assessment-option="${item.id}">${esc(assessmentTitle(item))}</button>`),
+      }));
+      groups.unshift(...catalog);
+    }
+    const count = groups.reduce((total, group) => total + group.buttons.length, 0);
+    const previous = menuState?.query === query && menuState.count === count
+      ? new Map([...matches.querySelectorAll('[data-menu-group]')].map(group => [group.dataset.menuGroup, group.open]))
+      : new Map();
+    if (menuState) Object.assign(menuState, {query, count});
+    matches.innerHTML = groups.filter(group => group.buttons.length).map(group =>
+      `<details data-menu-group="${group.id}" ${(previous.get(group.id) ?? count <= 8) ? 'open' : ''}>
+        <summary>${esc(group.label)}</summary>${group.buttons.join('')}</details>`).join('') || '<p class="fine">No matching nodes</p>';
     positionLibrary();
   }
 
@@ -1013,6 +1081,11 @@ export function initAlloyStudio(root) {
     if (!menuState || busy || graph.nodes.length >= 200 || (menuState.from && graph.edges.length >= 500)) return;
     const {anchor, from} = menuState;
     const node = nodeOf(button.dataset.add, anchor.x, anchor.y);
+    if (button.dataset.assessmentOption) {
+      const choice = thermodynamicLibrary.snapshot.assessments.get(button.dataset.assessmentOption);
+      if (!choice) return;
+      node.settings.file = {id: choice.file_id, name: choice.name};
+    }
     const direction = from?.direction === 'input' ? 'output' : 'input';
     const match = {id: node.id, pin: button.dataset.toPin, direction};
     const edge = from && wireBetween(from, match);
@@ -1217,6 +1290,7 @@ export function initAlloyStudio(root) {
       messages.clear();
       persist(); renderNodes(); renderInspector();
       status.textContent = `Imported ${file.name}`;
+      if (role === 'assessment') void thermodynamicLibrary.refresh().catch(() => {});
     } catch (error) { status.textContent = error.message; }
   }
 
@@ -1258,6 +1332,9 @@ export function initAlloyStudio(root) {
     } else if (button.hasAttribute('data-export-result')) {
       const result = valueFor(byId(selected));
       if (result) download('rutile-node-result.json', result.result);
+    } else if (button.hasAttribute('data-view-binary')) {
+      const result = valueFor(byId(selected))?.result;
+      if (result?.saved_diagram_id) openDiagram(systemKey(result.settings.components), `diagram:${result.saved_diagram_id}`);
     } else if (button.hasAttribute('data-apply-candidate')) {
       const optimizer = byId(selected);
       const best = runs.current(optimizer)?.result.best;
@@ -1419,6 +1496,18 @@ export function initAlloyStudio(root) {
       return;
     }
     if (control.hasAttribute('data-source-file')) { void uploadFile(node, control.files[0]); return; }
+    if (control.hasAttribute('data-assessment-file')) {
+      const item = thermodynamicLibrary.snapshot.assessments.get(control.value);
+      if (!item) { control.value = node.settings.file?.id || ''; return; }
+      node.settings.file = {id: item.file_id, name: item.name};
+      node.settings.preset = '';
+      messages.clear();
+      persist();
+      renderNodes();
+      renderInspector();
+      inspector.querySelector('[data-assessment-file]').focus({preventScroll: true});
+      return;
+    }
     if (control.hasAttribute('data-precipitation-file') || control.hasAttribute('data-microstructure-file')) {
       void loadMicrostructureFile(node, control.files[0], control.hasAttribute('data-precipitation-file'));
       control.value = '';
@@ -1467,7 +1556,8 @@ export function initAlloyStudio(root) {
     if (filePreset) node.settings.file = null;
     messages.clear();
     persist();
-    if (filePreset || key === 'firstPrinciples' || (node.type === 'optimizer' && ['goal', 'objective'].includes(key))) {
+    if (filePreset || key === 'firstPrinciples' || key === 'temperatureMode' ||
+        (node.type === 'optimizer' && ['goal', 'objective'].includes(key))) {
       if (filePreset) renderNodes();
       renderInspector();
       inspector.querySelector(`[data-field="${key}"]`)?.focus({preventScroll: true});
@@ -1685,6 +1775,12 @@ export function initAlloyStudio(root) {
   new ResizeObserver(draw).observe(viewport);
   renderNodes();
   renderInspector();
+  thermodynamicLibrary.subscribe(() => {
+    if (!opened || root.closest('[hidden]')) return;
+    if (!library.hidden) filterLibrary();
+    if (byId(selected)?.type === 'assessmentFile' && !inspector.contains(document.activeElement)) renderInspector();
+    refreshStatuses();
+  });
   let restorePending;
   return {
     async addFromLibrary(type, settings = {}) {
@@ -1709,6 +1805,7 @@ export function initAlloyStudio(root) {
       clearTimeout(entryTimer);
       inspector.classList.remove('entry-settled');
       entryTimer = setTimeout(() => inspector.classList.add('entry-settled'), 2050);
+      void thermodynamicLibrary.open().catch(error => { status.textContent = error.message; });
       if (opened) return;
       opened = true;
       requestAnimationFrame(fit);
