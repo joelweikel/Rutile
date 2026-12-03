@@ -10,7 +10,6 @@ def main():
         "fastapi": "fastapi", "uvicorn": "uvicorn", "pycalphad": "pycalphad",
         "scheil": "scheil", "kawin": "kawin.precipitation", "mp-api": "mp_api.client",
         "pymatgen": "pymatgen.core", "mendeleev": "mendeleev", "scipy": "scipy.optimize",
-        "pymoo": "pymoo.optimize", "espei": "espei", "matminer": "matminer.featurizers.composition",
     }
     for distribution, module in modules.items():
         importlib.import_module(module)

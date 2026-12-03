@@ -18,7 +18,7 @@ dependencies = [
     "pymatgen",
     "mendeleev",
     "scipy",
-    "pymoo",
+    # "pymoo",  # Composition optimization uses SciPy.
     "numpy",
     "colour-science>=0.4.7,<0.5",
     "requests",
@@ -27,7 +27,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-research = ["espei", "matminer"]
+research = [
+    # "espei",
+    # "matminer",
+]
 dev = ["pytest", "httpx", "playwright"]
 
 [tool.setuptools.packages.find]
