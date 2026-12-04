@@ -1,4 +1,6 @@
-import {alloyAdditions, families, materialId} from './alloy-graph.js';
+import {alloyAdditions, families, materialId, operations} from './alloy-graph.js';
+import {diagramImage, microstructureImage, textImage} from './alloy-images.js';
+import {elementalDensity, elementalDensityData} from './alloy-density.js';
 import {phaseDataRequest} from './alloy-phase-data.js';
 import {scheduleIssue} from './processing-events.js';
 import {readMicrostructure} from './alloy-microstructure.js';
@@ -7,7 +9,10 @@ import {thermodynamicLibrary} from './thermodynamic-library.js';
 
 export {studioApi, studioPost} from './api.js';
 
-export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
+export const phaseReferenceMissing = phase => !phase.reference && phase.phase_data?.state !== 'applicable' &&
+  !(Number.isFinite(phase.volume_fraction) && phase.elasticity);
+
+export function createStudioRuns(getGraph, changed, report, getSourceCatalog, viewerAppearance) {
   const results = new Map();
   const optimizationPreviews = new Map();
   let activeJob = null, cancelled = false;
@@ -111,7 +116,93 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     };
   }
 
+  function microstructureSource(node) {
+    const source = upstream(node, 'microstructure');
+    return source?.type === 'microstructureViewer' ? microstructureSource(source) : source;
+  }
+
+  function densityPorosity(node) {
+    const porosity = node.settings.porosity.trim() ? Number(node.settings.porosity) : null;
+    if (porosity !== null && (!(porosity >= 0 && porosity < 100) || !node.settings.porositySource.trim())) {
+      throw new Error('Enter porosity from 0 to below 100 vol% and a source.');
+    }
+    return porosity === null ? null : porosity / 100;
+  }
+
+  // Producers own how to resolve dependencies and render an Image. Consumers use
+  // this same interface regardless of the producer's scientific data type.
+  const imageProducers = {
+    textImage: {
+      render: node => textImage(node.settings),
+    },
+    binaryDiagram: {
+      dependencies: node => [node],
+      revision: node => current(node)?.job,
+      render(node) {
+        const result = current(node)?.result;
+        return result && diagramImage(result);
+      },
+    },
+    microstructureViewer: {
+      dependencies(node) {
+        const colors = upstream(node, 'colors');
+        return [microstructureSource(node), colors?.type === 'opticalColors' ? colors : null].filter(Boolean);
+      },
+      revision(node) {
+        const structure = current(microstructureSource(node));
+        const colors = upstream(node, 'colors');
+        return [structure?.job ?? structure?.result.microstructure, colors?.settings, current(colors)?.job];
+      },
+      render(node) {
+        const value = current(microstructureSource(node))?.result.microstructure;
+        return value && microstructureImage(value, viewerAppearance(node, value.samples.at(-1)), node.settings.grainBoundaries);
+      },
+    },
+  };
+
   function jobInputs(node, preview = false) {
+    if (node.type === 'strengthening') {
+      const {model} = node.settings;
+      const parameters = {...jsonObject(node.settings.parameters, 'strengthening parameters'), model};
+      if (!['solid_solution', 'particle_bypass'].includes(model)) return {parameters};
+      const source = microstructureSource(node);
+      if (!source) throw new Error('Connect a processed or imported Microstructure.');
+      const microstructure = current(source)?.result.microstructure;
+      if (!microstructure && !preview) throw new Error('Calculate the connected microstructure.');
+      return {parameters, microstructure: microstructure ? {...microstructure, samples: microstructure.samples.slice(-1)} : undefined};
+    }
+    if (node.type === 'strengtheningSum') {
+      const parameters = jsonObject(node.settings.parameters, 'aggregation parameters');
+      const sources = Object.keys(operations.strengtheningSum.inputs).flatMap(pin => {
+        const source = upstream(node, pin);
+        if (!source) return [];
+        if (source.settings.model !== pin) throw new Error('Match each strength model to its named aggregation input.');
+        return [source];
+      });
+      if (!sources.length) throw new Error('Connect at least one Strength Increment.');
+      const increments = sources.map(source => current(source)?.result.increment);
+      if (!preview && increments.some(value => !value)) throw new Error('Calculate the connected strength increments.');
+      return {...parameters, increments};
+    }
+    if (node.type === 'projectIcon') {
+      const source = upstream(node, 'image');
+      if (!source) throw new Error('Connect an Image output.');
+      const issue = inputIssue(source);
+      if (issue) throw new Error(issue);
+      const producer = imageProducers[source.type];
+      if (!producer) throw new Error('The connected node cannot render an Image.');
+      return {source: source.id, settings: source.settings, revision: producer.revision?.(source)};
+    }
+    if (node.type === 'density' && (upstream(node, 'composition') || upstream(node, 'elemental'))) {
+      const elemental = upstream(node, 'elemental');
+      if (upstream(node, 'phase') || upstream(node, 'raw') || upstream(node, 'physical')) {
+        throw new Error('Connect either a phase set or Composition with Elemental Density Data.');
+      }
+      if (!elemental) throw new Error('Connect Elemental Density Data.');
+      const data = elementalDensityData(elemental.settings.record);
+      return {...compositionRequest(node, preview), data, porosity: densityPorosity(node),
+        porositySource: node.settings.porositySource};
+    }
     if (node.type === 'equilibrium') return {...processingRequest(node, preview), source_only: true};
     if (node.type === 'binaryDiagram') return binaryRequest(node, preview);
     if (node.type === 'optimizer') {
@@ -132,15 +223,23 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
       }
       const limit = fccMinimum.trim() ? Number(fccMinimum) : null;
       if (limit !== null && !(limit >= 0 && limit <= 100)) throw new Error('Choose an FCC limit from 0 to 100 mol%.');
+      const constraintPhase = node.settings.minimumPhase.trim().toUpperCase();
+      const rawLimit = node.settings.minimumPhasePercent.trim();
+      const constrained = Boolean(constraintPhase || rawLimit);
+      if (constrained && (limit !== null || !/^[A-Z0-9_:+.-]{1,64}$/.test(constraintPhase) ||
+          !rawLimit || !(Number(rawLimit) >= 0 && Number(rawLimit) <= 100))) {
+        throw new Error('Specify one phase-fraction constraint with a minimum between 0 and 100 mol%.');
+      }
       const file = upstream(node, 'physical');
       const physical = objective === 'density' && file && requiredSource(file, 'physical');
       return {processing, seed_optimization_job: optimization_job, element, minimum, maximum, points,
         refinement_points: refinement, objective, phase: objective === 'phase_fraction' ? phase : undefined,
         goal: objective === 'density' && goal === 'target' ? 'minimize' : goal, target_mole_percent: target,
-        minimum_disordered_fcc_mole_percent: limit, physical_id: physical?.file?.id};
+        minimum_disordered_fcc_mole_percent: limit, physical_id: physical?.file?.id,
+        ...(constrained ? {minimum_phase: constraintPhase, minimum_phase_mole_percent: Number(rawLimit)} : {})};
     }
-    if (node.type === 'aluminumMechanical') {
-      const model = upstream(node, 'microstructure');
+    if (node.type === 'fccMechanical') {
+      const model = microstructureSource(node);
       if (!model) throw new Error('Connect a processed or imported Microstructure.');
       if (!node.settings.parameters.trim()) throw new Error('Supply a mechanical calibration record.');
       const parameters = jsonObject(node.settings.parameters, 'mechanical calibration');
@@ -149,11 +248,18 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
         ? {microstructure: saved?.result.microstructure ?? null} : {microstructure_job: saved?.job ?? null})};
     }
     const parent = upstream(node, 'phase');
+    if (node.type === 'transformation') {
+      if (!parent) throw new Error('Connect the solution and quench equilibria.');
+      const rate = node.settings.coolingRate;
+      if (!(rate > 0)) throw new Error('Enter a positive cooling rate.');
+      const parameters = jsonObject(node.settings.parameters, 'transformation parameters');
+      return {equilibrium_job: current(parent)?.job ?? null, cooling_rate_k_s: rate, parameters};
+    }
     if (node.type === 'solidification') {
-      if (!parent) throw new Error('Connect an aluminum equilibrium workflow with an arc melt.');
+      if (!parent) throw new Error('Connect an equilibrium workflow with an arc melt.');
       const equilibrium = processingRequest(parent, preview);
-      if (equilibrium.family !== 'AL' || equilibrium.route !== 'arc_melting') {
-        throw new Error('Use an aluminum composition and an arc-melting schedule.');
+      if (equilibrium.route !== 'arc_melting') {
+        throw new Error('Use an arc-melting schedule.');
       }
       return {equilibrium_job: current(parent)?.job ?? null, temperature_step_k: node.settings.temperatureStep};
     }
@@ -185,9 +291,6 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
       const source = upstream(node, 'mobility');
       const input = source && requiredSource(source, 'mobility');
       const raw = node.settings.parameters.trim();
-      if (!raw && compositionRequest(parent, preview).family === 'AL') {
-        throw new Error('Supply an aluminum precipitation parameter record.');
-      }
       const parameters = raw ? jsonObject(raw, 'precipitation parameters') : null;
       return {equilibrium_job: current(parent)?.job ?? null,
         aging: {temperature_k: event.temperature_k, duration_s: event.hold_s, pressure_pa: schedule.pressure},
@@ -210,11 +313,20 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
         } catch (error) { throw new Error(`${phase.label} · ${error.message}`); }
       }
       return {equilibrium_job: saved?.job ?? null, choices, include_reference_properties: node.settings.references,
+        include_network_references: node.settings.online,
         companion_id: input?.file?.id ?? null, companion_preset: input?.preset ?? null, use_physical_density: Boolean(source)};
     }
-    if (!parent) throw new Error('Connect a Final Phase Set from Phase Assignment.');
-    const equilibrium = upstream(parent, 'phase');
+    const raw = node.type === 'density' ? upstream(node, 'raw') : null;
+    if (parent && raw) throw new Error('Connect one Phase Set or Final Phase Set.');
+    if (!parent && !raw) throw new Error(node.type === 'density' ? 'Connect a phase set or Composition with Elemental Density Data.' :
+      'Connect a Final Phase Set from Phase Assignment.');
+    const equilibrium = raw ?? upstream(parent, 'phase');
     if (!equilibrium) throw new Error('Connect a Phase Set to Phase Assignment.');
+    if (node.type === 'elasticity') {
+      const saved = current(parent);
+      return {operation: 'elasticity', equilibrium_job: saved?.result.equilibrium_job ?? null,
+        assignment_job: saved?.job ?? null, use_physical_density: false};
+    }
     const phaseSource = upstream(equilibrium, 'assessment');
     const role = node.type === 'density' ? 'physical' : 'mobility';
     const source = upstream(node, role);
@@ -223,15 +335,15 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     if (role === 'mobility' && input?.preset && phaseSource?.settings.preset && input.preset !== phaseSource.settings.preset) {
       throw new Error('Use the assessment’s named mobility companion or connect an explicit mobility file.');
     }
-    const saved = current(parent);
-    const porosity = node.type === 'density' && node.settings.porosity.trim() ? Number(node.settings.porosity) : null;
-    if (porosity !== null && (!(porosity >= 0 && porosity < 100) || !node.settings.porositySource.trim())) {
-      throw new Error('Enter porosity from 0 to below 100 vol% and a source.');
-    }
-    return {equilibrium_job: saved?.result.equilibrium_job ?? null, assignment_job: saved?.job ?? null, operation: node.type,
+    const saved = current(parent ?? raw);
+    const porosity = node.type === 'density' ? densityPorosity(node) : null;
+    return {equilibrium_job: (raw ? saved?.job : saved?.result.equilibrium_job) ?? null,
+      assignment_job: raw ? null : saved?.job ?? null, operation: node.type,
       companion_id: input?.file?.id ?? null, companion_preset: input?.preset ?? null, use_physical_density: node.type === 'density',
       allow_parent_density: node.type === 'density' && node.settings.parentDensity,
-      ...(porosity !== null ? {porosity_volume_fraction: porosity / 100, porosity_source: node.settings.porositySource} : {}),
+      ...(porosity !== null ? {porosity_volume_fraction: porosity, porosity_source: node.settings.porositySource} : {}),
+      ...(node.type === 'tracer' && node.settings.phase.trim() ? {tracer_phase: node.settings.phase.trim()} : {}),
+      ...(node.type === 'density' ? {density_only: true} : {}),
       include_reference_properties: node.type === 'density' && node.settings.references};
   }
 
@@ -243,13 +355,29 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     throw new Error('Enter a valid JSON object for the ' + label + '.');
   }
 
-  function calculationParent(node) {
-    if (['equilibrium', 'optimizer', 'binaryDiagram'].includes(node.type)) {
-      const source = compositionSource(node);
-      return source?.type === 'optimizer' ? source : null;
+  function calculationParents(node) {
+    if (node.type === 'strengtheningSum') {
+      return Object.keys(operations.strengtheningSum.inputs).map(pin => upstream(node, pin)).filter(Boolean);
     }
-    return upstream(node, node.type === 'aluminumMechanical' ? 'microstructure' : 'phase') ??
-      (node.type === 'opticalColors' ? upstream(node, 'assigned') : null);
+    if (node.type === 'strengthening') {
+      return ['solid_solution', 'particle_bypass'].includes(node.settings.model) ? [microstructureSource(node)].filter(Boolean) : [];
+    }
+    if (node.type === 'projectIcon') {
+      const source = upstream(node, 'image');
+      return imageProducers[source?.type]?.dependencies?.(source) ?? [];
+    }
+    if (['equilibrium', 'optimizer', 'binaryDiagram'].includes(node.type) ||
+        (node.type === 'density' && upstream(node, 'composition'))) {
+      const source = compositionSource(node);
+      return source?.type === 'optimizer' ? [source] : [];
+    }
+    if (node.type === 'fccMechanical' || node.type === 'microstructureViewer') return [microstructureSource(node)].filter(Boolean);
+    return [upstream(node, 'phase') ??
+      (node.type === 'opticalColors' ? upstream(node, 'assigned') : upstream(node, 'raw'))].filter(Boolean);
+  }
+
+  function imageOutput(node) {
+    return imageProducers[node?.type]?.render(node);
   }
 
   function signature(node) {
@@ -258,32 +386,51 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
 
   function inputIssue(node) {
     try {
-      if (node.type === 'phaseData') phaseDataRequest(node.settings);
+      if (node.type === 'composition') {
+        const override = upstream(node, 'candidate');
+        if (override) return inputIssue(override);
+        alloyAdditions(node.settings);
+      } else if (node.type === 'phaseData') phaseDataRequest(node.settings);
+      else if (node.type === 'elementalDensity') elementalDensityData(node.settings.record);
+      else if (node.type === 'textImage') {
+        const {text, size, color, background, alignment} = node.settings;
+        if (!text.trim() || text.length > 1000) return 'Enter 1 to 1000 characters to render.';
+        if (!(size >= 12 && size <= 120) || ![color, background].every(value => /^#[0-9a-f]{6}$/i.test(value)) ||
+            !['left', 'center', 'right'].includes(alignment)) return 'Choose valid text image settings.';
+      }
       else if (node.type === 'microstructureInput') {
         if (!readMicrostructure(node.settings.record)) return 'Choose a microstructure JSON file.';
       } else if (node.type === 'microstructureViewer') {
-        const parent = upstream(node, 'microstructure');
+        const parent = microstructureSource(node);
         if (!parent) return 'Connect a Microstructure output.';
-        return inputIssue(parent);
+        const colors = upstream(node, 'colors');
+        return inputIssue(parent) || (colors?.type === 'opticalColors' ? inputIssue(colors) : null);
       }
       else {
-        const parent = calculationParent(node);
-        if (node.type === 'viewer' && !parent) return 'Connect a Final Phase Set from Phase Assignment.';
-        if (node.type !== 'viewer') jobInputs(node, true);
-        if (parent) return inputIssue(parent);
+        const parents = calculationParents(node);
+        if (node.type === 'viewer' && !parents.length) return 'Connect a Phase Set or Final Phase Set.';
+        if (node.type !== 'viewer') {
+          const inputs = jobInputs(node, true);
+          if (node.type === 'density' && inputs.data) elementalDensity(inputs);
+        }
+        for (const parent of parents) {
+          const issue = inputIssue(parent);
+          if (issue) return issue;
+        }
       }
       return null;
     } catch (error) { return error.message; }
   }
 
   function current(node) {
+    if (!node) return null;
     if (node.type === 'microstructureInput') {
       const microstructure = readMicrostructure(node.settings.record);
       return microstructure && {result: {microstructure}};
     }
     const saved = results.get(node.id);
     if (!saved) return null;
-    if (node.type === 'aluminumMechanical' && saved.result.provenance?.model !== 'fcc_aluminum_voce_v2') return null;
+    if (node.type === 'fccMechanical' && saved.result.provenance?.model !== 'fcc_voce_v1') return null;
     if (node.type === 'equilibrium' && saved.result.phase_set?.phases.some(
       phase => phase.linked_disordered_phase && !phase.substitutional_disorder)) return null;
     try { return saved.key === signature(node) ? saved : null; }
@@ -294,18 +441,44 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     if (cancelled) return;
     const issue = inputIssue(node);
     if (issue) throw new Error(issue);
-    const parent = calculationParent(node);
-    if (parent && !current(parent)) await perform(parent);
+    for (const parent of calculationParents(node)) {
+      if (!current(parent)) await perform(parent);
+    }
     if (cancelled || (!force && current(node))) return;
     const input = jobInputs(node);
     const key = JSON.stringify(input);
+    if (node.type === 'projectIcon') {
+      const image = imageOutput(upstream(node, 'image'));
+      if (!image) throw new Error('The connected Image is unavailable.');
+      getGraph().icon = image;
+      results.set(node.id, {key, result: {image}});
+      changed();
+      report(node, 'Project icon updated', 100);
+      return;
+    }
+    if (node.type === 'density' && input.data) {
+      results.set(node.id, {key, result: elementalDensity(input)});
+      changed();
+      report(node, 'Complete', 100);
+      return;
+    }
+    if (['strengthening', 'strengtheningSum'].includes(node.type)) {
+      const path = node.type === 'strengthening' ? 'strength-increment' : 'strength-sum';
+      const result = await studioPost('/api/workflow/' + path, input);
+      if (cancelled) return;
+      results.set(node.id, {key, result});
+      changed();
+      report(node, 'Complete', 100);
+      return;
+    }
     const path = node.type === 'equilibrium' ? '/api/workflow/equilibrium' :
       node.type === 'binaryDiagram' ? '/api/workflow/binary-diagram' :
       node.type === 'optimizer' ? '/api/workflow/optimization' :
       node.type === 'phaseAssignment' ? '/api/workflow/phase-assignment' :
       node.type === 'precipitation' ? '/api/workflow/precipitation' :
       node.type === 'solidification' ? '/api/workflow/solidification' :
-      node.type === 'aluminumMechanical' ? '/api/workflow/aluminum-mechanical' :
+      node.type === 'transformation' ? '/api/workflow/transformation' :
+      node.type === 'fccMechanical' ? '/api/workflow/fcc-mechanical' :
       node.type === 'opticalColors' ? '/api/workflow/optical-colors' : '/api/workflow/branch';
     report(node, 'Submitting…');
     const job = await studioPost(path, input);
@@ -335,7 +508,7 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
             message = {completed: 'Search complete', partial: 'Search complete · some candidates unavailable',
               unavailable: 'No usable candidate'}[result.state];
           } else if (node.type === 'phaseAssignment') {
-            const unresolved = result.phase_set.phases.filter(phase => !phase.reference && phase.phase_data?.state !== 'applicable');
+            const unresolved = result.phase_set.phases.filter(phaseReferenceMissing);
             if (unresolved.length) message = `Complete · ${unresolved.length} phases need reference data`;
           } else if (node.type === 'density' && result.properties?.density?.state !== 'estimated') {
             message = 'Complete · phase volume data missing';
@@ -361,7 +534,8 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
   }
 
   return {
-    results, current, upstream, inputIssue, sourceInput, compositionElements, optimizationPreviews,
+    results, current, upstream, inputIssue, sourceInput, compositionElements, optimizationPreviews, imageOutput,
+    microstructureSource, imageOutput,
     async run(targets, force) {
       cancelled = false;
       for (const node of targets) {
@@ -376,7 +550,19 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog) {
     },
     async restore(entries) {
       for (const [id, saved] of entries) {
-        if (!nodeById(id) || typeof saved?.job !== 'string' || typeof saved.key !== 'string' ||
+        const node = nodeById(id);
+        if (node?.type === 'density' && saved?.local === true) {
+          try {
+            const input = jobInputs(node);
+            if (saved.key !== JSON.stringify(input)) continue;
+            const result = node.type === 'density' && input.data ? elementalDensity(input) :
+              node.type === 'strengthening' ? await studioPost('/api/workflow/strength-increment', input) :
+              node.type === 'strengtheningSum' ? await studioPost('/api/workflow/strength-sum', input) : null;
+            if (result) results.set(id, {key: saved.key, result});
+          } catch { /* The source or its inputs may have changed. */ }
+          continue;
+        }
+        if (!node || typeof saved?.job !== 'string' || typeof saved.key !== 'string' ||
             !/^[a-f0-9-]{36}$/.test(saved.job)) continue;
         try {
           const result = await studioApi(`/api/jobs/${saved.job}/result`);

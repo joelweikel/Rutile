@@ -25,14 +25,16 @@ from rutile3.domain.mechanical import StrengthRequest, TensileRequest
 from rutile3.domain.fcc_strength import FccStrengthRequest
 from rutile3.data.fcc_strength import reference_comparison, reference_inputs
 from rutile3.properties.fcc_strength import calculate_fcc_strength
-from rutile3.domain.aluminum import WorkflowAluminumMechanical
+from rutile3.domain.aluminum import WorkflowAluminumMechanical, WorkflowFCCMechanical
+from rutile3.domain.strengthening import StrengtheningRequest, StrengtheningSum
+from rutile3.services.strengthening import calculate_increment, sum_increments
 from rutile3.data.strength import ELEMENTS, SOURCES
 from rutile3.data.tensile import MAX_BYTES, REFERENCES, reference_source
 from rutile3.domain.processing import ProcessingRequest
 from rutile3.domain.microstructure import Microstructure, WorkflowPrecipitation
 from rutile3.domain.workflow import (
     OpticalPhaseSpectrum, OpticalSurface, WorkflowBranch, WorkflowEquilibrium, WorkflowOptimization, WorkflowPhaseAssignment,
-    WorkflowSolidification,
+    WorkflowSolidification, WorkflowTitaniumQuench, WorkflowTransformation,
 )
 from rutile3.data.processing import (
     sources as processing_sources, resolve_sources, physical_source, physical_source_path, validate_phase_policy_source,
@@ -43,12 +45,12 @@ from rutile3.domain.selection import Conditions, Coverage, Element, Preference, 
 from rutile3.jobs.manager import JobManager
 from rutile3.jobs.storage import read_json
 from rutile3.services.selection import resolve
-from rutile3.services.phase_sets import equilibrium_phase_set
+from rutile3.services.phase_sets import equilibrium_phase_set, martensitic_phase_set
 from rutile3.services.reference_research import ReferenceResearch
 from rutile3.services.research_hosts import ResearchHosts
 from rutile3.services.workflow import (
     submit_aluminum_mechanical, submit_assignment, submit_branch, submit_optical_colors, submit_precipitation,
-    submit_solidification, submit_optimization, verify_optimized_composition,
+    submit_solidification, submit_optimization, submit_titanium_quench, submit_transformation, verify_optimized_composition,
 )
 
 catalog, jobs = Catalog(), JobManager()
@@ -429,7 +431,7 @@ def start_workflow_branch(body: WorkflowBranch):
 @app.post("/api/workflow/phase-assignment", status_code=202)
 def start_workflow_assignment(body: WorkflowPhaseAssignment):
     try:
-        return {"id": submit_assignment(jobs, catalog, body, materials_key())}
+        return {"id": submit_assignment(jobs, catalog, body, materials_key() if body.include_network_references else None)}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -459,6 +461,46 @@ def start_workflow_solidification(body: WorkflowSolidification):
 def start_workflow_aluminum_mechanical(body: WorkflowAluminumMechanical):
     try:
         return {"id": submit_aluminum_mechanical(jobs, body)}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/workflow/fcc-mechanical", status_code=202)
+def start_workflow_fcc_mechanical(body: WorkflowFCCMechanical):
+    try:
+        return {"id": submit_aluminum_mechanical(jobs, body, generic=True)}
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/workflow/strength-increment")
+def workflow_strength_increment(body: StrengtheningRequest):
+    try:
+        return calculate_increment(body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/workflow/strength-sum")
+def workflow_strength_sum(body: StrengtheningSum):
+    try:
+        return sum_increments(body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/workflow/transformation", status_code=202)
+def start_workflow_transformation(body: WorkflowTransformation):
+    try:
+        return {"id": submit_transformation(jobs, body)}
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/workflow/titanium-quench", status_code=202)
+def start_workflow_titanium_quench(body: WorkflowTitaniumQuench):
+    try:
+        return {"id": submit_titanium_quench(jobs, body)}
     except (ValueError, OSError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -500,8 +542,11 @@ def result(job_id: str):
         if value.get("kind") != "mechanical":
             request = read_json(folder / "request.json")
             value["provenance"]["database"] = request["source_name"]
-            if request.get("kind") == "workflow_equilibrium" and "phase_set" not in value:
-                value["phase_set"] = equilibrium_phase_set(value, job_id)
+            if "phase_set" not in value:
+                if request.get("kind") == "workflow_equilibrium":
+                    value["phase_set"] = equilibrium_phase_set(value, job_id)
+                elif request.get("kind") == "workflow_transformation":
+                    value["phase_set"] = martensitic_phase_set(value, job_id)
         return value
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(404, "Calculation not found.") from exc

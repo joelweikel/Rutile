@@ -23,7 +23,11 @@ export function nearestPosition(ideal, size, obstacles, viewport, gap = 16) {
   return find({left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity});
 }
 
+export function wireCurve(a, b) {
+  return Math.max(25, Math.min(115, Math.abs(a.x - b.x) * .5));
+}
+
 export function wireSegment(a, b) {
-  const curve = Math.max(25, Math.min(115, Math.abs(a.x - b.x) * .5));
+  const curve = wireCurve(a, b);
   return `M ${a.x},${a.y} C ${a.x + curve},${a.y} ${b.x - curve},${b.y} ${b.x},${b.y}`;
 }

@@ -69,8 +69,10 @@ Try a ternary equilibrium schedule with the included
 
 ## Alloy Studio
 
-Open **Alloy Studio** to edit the prewired Al–4 wt% Cu graph. Enter values
-directly on **Composition**. Click **Edit schedule** on **Processing Schedule**
+Open **Alloy Studio** and choose **Magnesium Starter** to calculate equilibrium
+and phase-based density for Mg–3 wt% Al at 250 °C. Choose **Al-Cu Advanced
+Features** for the prewired Al–4 wt% Cu modeling graph. Select **Composition**
+to add or remove elements and set the basis in the Inspector. Click **Edit schedule** on **Processing Schedule**
 to edit the thermal events in the Inspector and see the updated chart.
 The starter has separate **Thermodynamic File**, **Mobility File**, and
 **Physical Data File** inputs preconfigured with MatCalc files. File and
@@ -89,13 +91,13 @@ disconnect it or double-click it to add a draggable reroute dot. Use
 **Project** to open the starter, start a blank workflow, or import and export
 `.rutile` files.
 
-Open **Project → Al–Cu optimization starter** and select **Run graph** to search
+Open **Project → Cu-rich Al–Cu Density Optimization** and select **Run graph** to search
 90–99.9 wt% Cu for minimum equilibrium density at 1250 K with at least 50 mol%
 disordered FCC. The optimizer plots the initial grid and refinement samples as
 they finish. Its **Best Composition** output supplies the downstream composition input.
 [Optimizer controls](docs/ui-ux.md#alloy-studio-workflows)
 
-Open **Project → Al–Cu starter** for the casting and aging branches of
+Open **Project → Al-Cu Advanced Features** for the casting and aging branches of
 Al–4 wt% Cu. **Run graph** runs connected calculations with ready inputs.
 **Equilibrium Along Schedule** outputs a **Phase Set**. **Phase Assignment**
 turns it into a **Final Phase Set** with available reference and property data.
@@ -103,12 +105,12 @@ It shows up to five phases on the canvas and every phase in the Inspector.
 Enter a Materials Project ID or material-page link on a **Phase Data** node.
 The same node can carry sourced local properties.
 **Phase Viewer** shows amounts in mol%, compositions in at%, and attached
-properties. **Density and Elasticity** reports per-phase coverage, and **Tracer Diffusivity**
+properties. **Density** reports phase-volume coverage and **Elasticity** estimates isotropic moduli, and **Tracer Diffusivity**
 identifies the evaluated phase and temperature.
 
 Casting equilibrium feeds **Scheil Solidification** and **Spectral Color**.
 The starter includes runnable θ′ kinetics for 168 h of aging at 453 K and a separate
-published microstructure for the **Microstructure Viewer** and **Aluminum Mechanical
+published microstructure for the **Microstructure** and **Calibrated FCC Mechanical
 Properties**. **Run graph** calculates proof stress and Vickers hardness with the
 bundled calibration. This mechanical branch uses the separate measured AA168
 microstructure and is not connected to the composition or precipitation nodes.
@@ -124,7 +126,7 @@ results or uploaded thermodynamic, mobility, and physical-data files. [Current c
 ![Completed Al–Cu workflow at 800 K with a MatCalc density estimate and a labeled parent-phase approximation in the Inspector](docs/images/alloy-studio-density.webp)
 
 In this earlier run, the cooling target was set to **800 K** and
-**Allow disordered parent density** was enabled on Density and Elasticity. The Inspector
+**Allow disordered parent density** was enabled on Density. The Inspector
 labels the linked-parent approximation and shows the coverage for that run.
 [Canvas controls](docs/ui-ux.md#alloy-studio-workflows) · [Processing methods](docs/processing.md)
 

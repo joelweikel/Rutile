@@ -106,6 +106,39 @@ found ferrite plus cementite at 990 K and austenite at 1010 K. The mode predicts
 equilibrium phase assemblages. Pearlite morphology, martensite, cooling-rate
 effects and steel property coverage require their own models and validation.
 
+## Grade 5 titanium fast quench
+
+Open **Alloy Studio → Project → Grade 5 Titanium**, select **Run graph**,
+then open the **Grade 5 Titanium Quench** node in the Inspector. The example
+uses the bundled Ti assessment, nominal Ti–6 wt% Al–4 wt% V, a 1050 °C
+solutionizing setpoint at 101325 Pa, and a water quench to 25 °C. The imposed
+cooling rate of 525 K/s at 900 °C represents the fast-cooling case in [Ahmed
+and Rack](https://doi.org/10.1016/S0921-5093(97)00802-2). The selected medium
+and recorded hold time do not determine a heat-transfer history.
+
+The model requires single, disordered β at the solutionizing setpoint. It
+uses the fast-quench limit of the Koistinen–Marburger law described by
+[Salsi et al., Eq. 19 and Sec. 4.1](https://doi.org/10.3390/met8080633),
+with a 575 °C start and a 0.005 K⁻¹ coefficient. All parent β is available
+for diffusionless transformation. The volume fractions at the preset
+target are about 93.6% α′ and 6.4% retained β. Both phases inherit the
+calculated parent composition. Exact retained β is sensitive to the adopted
+coefficient and has no quantitative benchmark in this example. The model
+accepts imposed rates above 410 and up to 525 K/s and targets from 25 to
+575 °C. Slower cooling, mixed starting phases, tempering, and repeated
+thermal cycles need additional transformation models.
+
+The Inspector shows the equilibrium result at the same target on a molar
+basis. It also shows the acicular α′ observation, 0.2% proof stress,
+approximate HV0.2, and elongation from [Fan et al.'s 1050Q thin-sheet
+experiment](https://doi.org/10.1155/2016/7278267) for the 25 °C water-quench
+case. These reference measurements were obtained on separate 0.7 mm sheet.
+Its cooling curve and retained β fraction were not quantified for this
+comparison. Strength and hardness predictions require a condition-matched
+mechanical model and lath-scale microstructure. The exported node result
+records both states, the phase-fraction bases, source references, and model
+assumptions.
+
 ## Materials Project density and modulus
 
 Processing requests default to `include_reference_properties: true`, with an
@@ -299,3 +332,45 @@ PDB supplies no elastic constants and does not fix missing modulus coverage.
 There is no pressure, porosity, texture, or defect correction. API-free local
 calculations are supported; unsupported phases remain explicit rather than
 being replaced by the base metal.
+
+## Alloy Studio density and transformations
+
+The Density node can aggregate assessed phase volumes or use elemental
+density records for an additive-volume estimate. On a mass basis,
+`density = 1 / sum(mass_fraction_i / elemental_density_i)`. For at%
+inputs, elemental molar masses convert atomic fractions to mass fractions.
+The elemental route assumes additive volumes at the stated reference condition,
+so it does not resolve excess mixing volume or phase-specific density.
+
+Magnesium Starter calculates Mg–3 wt% Al equilibrium at 250 °C and 101325 Pa
+using the bundled MatCalc Mg assessment. At that setpoint the assessment
+returns one HCP solution phase, and the bundled physical data supply MatCalc
+DP density endmembers for its composition. Density uses the calculated phase
+mass and volume, as it does for multiphase workflows.
+
+Elasticity can use a single phase’s elastic constants without density data. A
+multiphase Voigt–Reuss–Hill estimate uses applicable constants and phase volume
+fractions from Phase Assignment.
+
+Martensitic Transformation applies the athermal Koistinen–Marburger relation
+to a verified single parent with a configured model label, transformation-start
+temperature, coefficient, and cooling-rate range. The parent and product retain
+the parent composition because the model assumes no solute partitioning. A
+heat-treatment schedule supplies the preceding anneal and the quench target.
+The Grade 5 example binds this model to Ti–6 wt% Al–4 wt% V, single disordered
+β, and the fast-quench scope above. To transfer it to another system, provide
+a matching assessment and calibrate the parent, temperature, pressure, rate,
+and composition scope for the new conditions. The output is a Phase Set with a
+volume-fraction basis. Phase Viewer can display both the modeled quench and the
+equilibrium Phase Set. Phase Assignment and the current equilibrium-based
+density, tracer, and optical branches require assessed equilibrium phases.
+
+The Koistinen–Marburger relation was developed for austenite-to-martensite
+transformation in Fe–C alloys and plain carbon steels. This node can use a steel
+calibration within an applicable fully austenitic, athermal quench regime.
+[Koistinen and Marburger](https://doi.org/10.1016/0001-6160(59)90170-1)
+
+The Ni–Al example uses Precipitation Kinetics for normal γ′ formation from the
+γ matrix. A separate nickel alloy with a measured, diffusionless
+transformation would need its own parent model and fraction calibration.
+[Ni-based superalloy γ′ observations](https://pmc.ncbi.nlm.nih.gov/articles/PMC7288281/)

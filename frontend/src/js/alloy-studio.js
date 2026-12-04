@@ -1,6 +1,7 @@
-import {accepts, alloyAdditions, families, inputPort, materialId, nodeLibrary, nodeOf, operations, optimizationStarter, precipitationStarter, restoreGraph, starter} from './alloy-graph.js';
+import {accepts, alloyAdditions, compatiblePorts, families, inputPort, materialId, magnesiumStarter, nodeLibrary, nodeOf, operations, optimizationStarter, precipitationStarter, restoreGraph, starter, titaniumQuenchStarter} from './alloy-graph.js';
+import {graphThumbnail} from './alloy-images.js';
 import {uploadSource} from './source-files.js';
-import {createStudioRuns, studioApi, studioPost} from './alloy-runs.js';
+import {createStudioRuns, phaseReferenceMissing, studioApi, studioPost} from './alloy-runs.js';
 import {nearestPosition, wireSegment} from './alloy-layout.js';
 import {mergeResearchPhaseData, phaseDataMarkup, removeEditedResearch} from './alloy-phase-data.js';
 import {phaseAssignmentMarkup, phaseProperties} from './alloy-phase-inspector.js';
@@ -14,6 +15,39 @@ import {elementOptions} from './periodic-table.js';
 import {systemKey, systemLabel, thermodynamicLibrary} from './thermodynamic-library.js';
 
 const storageKey = 'rutile.alloy-studio.v1';
+const projectPrefix = storageKey + '.project.';
+const examples = new Map([
+  ['magnesium', magnesiumStarter], ['al-cu', starter], ['ni-al', precipitationStarter],
+  ['ti64', titaniumQuenchStarter], ['optimization', optimizationStarter],
+]);
+
+function restoreWorkspace(saved) {
+  const graph = restoreGraph(saved.graph);
+  const runs = Array.isArray(saved.runs) ? saved.runs.slice(0, 200) : [];
+  const project = typeof saved.project === 'string' && (examples.has(saved.project) || saved.project === graph.researchProject)
+    ? saved.project : graph.researchProject;
+  if (project === 'magnesium' && graph.name === 'Magnesium Starter' && !graph.icon &&
+      graph.nodes.length === 3 && graph.edges.length === 2) {
+    const [composition, data, density] = graph.nodes;
+    if (composition.id === 'composition' && composition.type === 'composition' &&
+        data.id === 'elemental-density' && data.type === 'elementalDensity' &&
+        density.id === 'density' && density.type === 'density' &&
+        [composition.x, composition.y, data.x, data.y, density.x, density.y].join(',') === '0,0,0,165,330,70' &&
+        graph.nodes.every(node => !node.label) &&
+        JSON.stringify(composition.settings) === JSON.stringify(magnesiumStarter().nodes[0].settings) &&
+        JSON.stringify(density.settings) === JSON.stringify(operations.density.settings) &&
+        JSON.stringify(graph.edges) === JSON.stringify([
+          ['composition', 'composition', 'density', 'composition'], ['elemental-density', 'data', 'density', 'elemental'],
+        ]) && data.settings.record === JSON.stringify({
+          condition: 'Room temperature, ambient pressure, pure solids',
+          source: 'Royal Society of Chemistry Periodic Table and CIAAW abridged standard atomic weights',
+          elements: {MG: {density_g_cm3: 1.74, molar_mass_g_mol: 24.305}, AL: {density_g_cm3: 2.70, molar_mass_g_mol: 26.982}},
+        }, null, 2)) {
+      return {graph: {...magnesiumStarter(), researchProject: graph.researchProject}, runs: [], project};
+    }
+  }
+  return {graph, runs, project};
+}
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 const format = value => Number(value).toLocaleString(undefined, {maximumSignificantDigits: 6});
@@ -48,23 +82,26 @@ function assessmentTitle(item) {
 function savedWorkspace() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    return {graph: restoreGraph(saved.graph), runs: Array.isArray(saved.runs) ? saved.runs.slice(0, 100) : []};
+    return restoreWorkspace(saved.graph ? saved : JSON.parse(localStorage.getItem(projectPrefix + saved.project)));
   } catch {
-    return {graph: {...starter(), researchProject: crypto.randomUUID()}, runs: []};
+    return {graph: restoreGraph(starter()), runs: [], project: 'al-cu'};
   }
 }
 
 function phaseTable(value) {
   const set = value.phase_set || value.final;
+  const volume = set.phase_fraction_basis === 'volume';
   return `<div class="studio-condition"><span>${format(set.temperature_k)} K</span>
-    <span>${format(set.pressure_pa ?? value.settings.pressure_pa)} Pa</span></div>
-    <table><thead><tr><th>Phase</th><th>mol%</th><th>Composition (at%)</th></tr></thead><tbody>
+    <span>${format(set.pressure_pa ?? value.settings.pressure_pa)} Pa</span>
+    ${set.phase_state === 'martensitic_transformation' ? '<span>Modeled quench</span>' : ''}</div>
+    <table><thead><tr><th>Phase</th><th>${volume ? 'vol.%' : 'mol%'}</th><th>Composition (at%)</th></tr></thead><tbody>
     ${set.phases.map(phase => `<tr><td>${esc(phase.label)}</td><td>${format(phase.fraction * 100)}</td>
       <td>${Object.entries(phase.composition).map(([element, amount]) => `${esc(element)} ${format(amount * 100)}`).join('<br>')}</td></tr>`).join('')}
     </tbody></table>${set.kind === 'final_phase_set' ? set.phases.map(phase =>
       `<details><summary>${esc(phase.label)} properties</summary>${phaseProperties(phase, esc, format)}</details>`).join('') : ''}
     <details><summary>Source and assumptions</summary><p>${esc(value.provenance.source_name)}</p>
-    <code>${esc(value.provenance.source_sha256)}</code><ul>${value.assumptions.map(note => `<li>${esc(note)}</li>`).join('')}</ul></details>`;
+    <code>${esc(value.provenance.source_sha256)}</code>
+    <ul>${(set.assumptions ?? value.assumptions ?? []).map(note => `<li>${esc(note)}</li>`).join('')}</ul></details>`;
 }
 
 function resultMarkup(node, saved, appearance) {
@@ -74,7 +111,8 @@ function resultMarkup(node, saved, appearance) {
     node.type === 'microstructureViewer' ? node.settings : null);
   if (node.type === 'opticalColors') return surfaceMarkup(result.surface_color) + opticalResultMarkup(result, esc, format);
   if (node.type === 'solidification') return solidificationMarkup(result.solidification);
-  if (node.type === 'aluminumMechanical') return mechanicalMarkup(result);
+  if (node.type === 'transformation') return transformationMarkup(result.quench);
+  if (node.type === 'fccMechanical') return mechanicalMarkup(result);
   if (node.type === 'optimizer') return optimizationMarkup(result);
   if (node.type === 'binaryDiagram') {
     const {components, temperature_min, temperature_max, pressure} = result.settings;
@@ -83,6 +121,23 @@ function resultMarkup(node, saved, appearance) {
       <button type="button" class="secondary" data-view-binary>Open in Phase Diagrams</button>`;
   }
   if (['viewer', 'equilibrium', 'phaseAssignment'].includes(node.type)) return phaseTable(result);
+  if (node.type === 'elasticity') {
+    const value = result.properties.modulus;
+    return value.state === 'estimated' ? `<p class="studio-metric">${format(value.young_modulus_gpa)} <span>GPa</span></p>
+      <p>Young’s modulus · isotropic Voigt–Reuss–Hill average</p>
+      <p>K ${format(value.hill_bulk_gpa)} GPa · G ${format(value.hill_shear_gpa)} GPa · ν ${format(value.poisson_ratio)}</p>` :
+      `<p class="studio-warning">Unavailable · ${esc(value.reason)}</p>`;
+  }
+  if (node.type === 'strengthening' || node.type === 'strengtheningSum') {
+    const value = result.increment ?? result;
+    const scope = result.increment ?? result.settings;
+    return `<p class="studio-metric">${format(value.value_mpa)} <span>MPa</span></p>
+      <p>${value.basis === 'crss' ? 'Critical resolved shear stress increment' :
+        node.type === 'strengtheningSum' ? 'Initial tensile flow stress' : 'Tensile stress increment'}</p>
+      <p>${esc(scope.phase)} · ${esc(scope.condition)}</p>
+      <p class="fine">${esc(scope.applicability)} ${esc(result.assumption)}</p><p>${esc(scope.source)}</p>`;
+  }
+  if (node.type === 'projectIcon') return `<img class="studio-image-result" src="${esc(result.image.src)}" alt="Project icon">`;
   if (node.type === 'density') {
     const properties = result.properties;
     const density = properties?.density;
@@ -98,6 +153,31 @@ function resultMarkup(node, saved, appearance) {
   return '';
 }
 
+function transformationMarkup(quench) {
+  const celsius = kelvin => format(kelvin - 273.15);
+  const fractionRows = (phases, amount) => phases.map(phase =>
+    `<tr><th scope="row">${esc(phase.phase)}</th><td>${format(100 * phase[amount])}</td></tr>`).join('');
+  return `<p>${celsius(quench.solution_state.temperature_k)} → ${celsius(quench.temperature_k)} °C ·
+    ${format(quench.cooling_rate_k_s)} K/s imposed</p>
+    <table><caption>Fast-quench estimate</caption><thead><tr><th>Phase</th><th>vol.%</th></tr></thead>
+    <tbody>${fractionRows(quench.phases, 'volume_fraction')}</tbody></table>
+    <details><summary>Equilibrium comparison at ${celsius(quench.temperature_k)} °C</summary>
+    <table><thead><tr><th>Solver phase</th><th>mol%</th></tr></thead>
+    <tbody>${fractionRows(quench.target_equilibrium.phases, 'fraction')}</tbody></table></details>
+    ${quench.reference ? `<details><summary>Published comparison</summary>
+      <p>${esc(quench.reference.condition)}. ${esc(quench.reference.observation ?? quench.reference.microstructure)}</p>
+      <ul>${Object.entries(quench.reference.measurements).map(([label, row]) =>
+        `<li>${esc(label)} · ${format(row.value)} ${esc(row.unit)}</li>`).join('')}</ul>
+      <p>${esc(quench.reference.source)}</p></details>` : ''}
+    <p class="fine">${esc(quench.mechanical.reason)}</p>
+    <details><summary>Model inputs and assumptions</summary>
+    <p>Martensite start ${celsius(quench.martensite_start_k)} °C · coefficient ${format(quench.coefficient_per_k)} K⁻¹</p>
+    <p>Parent composition (at.%) · ${Object.entries(quench.solution_state.phases[0].composition).map(
+      ([el, amount]) => `${esc(el)} ${format(100 * amount)}`).join(' · ')}</p>
+    <ul>${quench.assumptions.map(note => `<li>${esc(note)}</li>`).join('')}</ul>
+    <p>${esc(quench.sources.transformation)}</p><p>${esc(quench.sources.fast_cooling_regime)}</p></details>`;
+}
+
 function candidateComposition(candidate) {
   const {input_basis, nominal_percent} = candidate.composition;
   const unit = input_basis === 'mass' ? 'wt%' : 'at%';
@@ -111,24 +191,26 @@ function optimizationMarkup(result) {
   const unit = optimizationUnit(settings);
   const phase = esc(settings.phase);
   const density = settings.objective === 'density';
-  const limit = settings.minimum_disordered_fcc_mole_percent;
+  const limit = settings.minimum_phase_mole_percent ?? settings.minimum_disordered_fcc_mole_percent;
+  const constraint = esc(settings.minimum_phase || 'Disordered FCC');
+  const constrainedFraction = row => row.constraint_mole_fraction ?? row.disordered_fcc_mole_fraction;
   const objective = density ? 'density' : phase;
   const goal = settings.goal === 'target' ? `Target ${format(settings.target_mole_percent)} mol% ${phase}` :
     `${settings.goal === 'maximize' ? 'Maximize' : 'Minimize'} ${objective}`;
   return `<p>${goal} · ${evaluated} of ${candidates.length} candidates evaluated</p>
-    ${limit == null ? '' : `<p>Disordered FCC minimum ${format(limit)} mol%</p>`}
+    ${limit == null ? '' : `<p>${constraint} minimum ${format(limit)} mol%</p>`}
     ${result.state === 'partial' ? '<p class="studio-warning">Some potentially feasible compositions lack a complete estimate. The best result is limited to the available samples.</p>' : ''}
     ${best ? `<p class="studio-metric">${format(optimizationValue(best, settings))} <span>${unit}${density ? '' : ' ' + phase}</span></p>
-      ${limit == null ? '' : `<p>${format(100 * best.disordered_fcc_mole_fraction)} mol% disordered FCC</p>`}
+      ${limit == null ? '' : `<p>${format(100 * constrainedFraction(best))} mol% ${constraint}</p>`}
       <p>${candidateComposition(best)}</p><p>${format(best.final.temperature_k)} K · ${format(settings.processing.pressure_pa)} Pa</p>` :
       '<p class="studio-warning">No usable candidate.</p>'}
     <details><summary>Sampled compositions</summary><table><thead><tr><th scope="col">${esc(settings.element)} (${compositionUnit})</th>
-      <th scope="col">${objective} (${unit})</th>${limit == null ? '' : '<th scope="col">Disordered FCC (mol%)</th>'}</tr></thead>
+      <th scope="col">${objective} (${unit})</th>${limit == null ? '' : '<th scope="col">${constraint} (mol%)</th>'}</tr></thead>
       <tbody>${[...candidates].sort((a, b) => a.amount_percent - b.amount_percent).map(row => `<tr>
       <th scope="row">${format(row.amount_percent)}${row.amount_percent === best?.amount_percent ? ' · Best' : ''}</th>
       <td>${row.state === 'evaluated' ? format(optimizationValue(row, settings)) : esc(row.reason)}</td>
-      ${limit == null ? '' : `<td>${row.disordered_fcc_mole_fraction == null ? 'Unavailable' :
-        format(100 * row.disordered_fcc_mole_fraction)}${row.feasible === false ? ' · Below limit' : ''}</td>`}</tr>`).join('')}
+      ${limit == null ? '' : `<td>${constrainedFraction(row) == null ? 'Unavailable' :
+        format(100 * constrainedFraction(row))}${row.feasible === false ? ' · Below limit' : ''}</td>`}</tr>`).join('')}
     </tbody></table></details>
     ${density_schedule.length ? `<details><summary>Winner density along the thermal schedule</summary>
       <svg data-optimizer-thermal class="studio-optimizer-plot" role="img" aria-label="Winner density by equilibrium step"></svg>
@@ -189,19 +271,12 @@ function densityMarkup(properties, density) {
     ? `<p class="studio-metric">${format(density.value_g_cm3)} <span>g/cm³</span></p><p>${esc(density.source)}</p>`
     : `<p class="studio-warning">Unavailable · ${esc(density?.reason || properties?.reason || 'Missing phase-volume data.')}</p>`;
   const bulk = properties?.bulk_density;
-  const modulus = properties?.modulus;
   const derived = `${bulk ? `<p>Bulk density · ${bulk.state === 'estimated'
     ? `${format(bulk.value_g_cm3)} g/cm³ · ${format(100 * bulk.porosity_volume_fraction)} vol% porosity`
-    : esc(bulk.reason)}</p>` : ''}
-    <p>Elasticity · ${modulus?.state === 'estimated'
-      ? `E ${format(modulus.young_modulus_gpa)} GPa · K ${format(modulus.hill_bulk_gpa)} GPa · G ${format(modulus.hill_shear_gpa)} GPa · ν ${format(modulus.poisson_ratio)}`
-      : esc(modulus?.reason || 'Missing phase elasticity data.')}</p>`;
-  if (!properties?.phases) return summary + derived;
+    : esc(bulk.reason)}</p>` : ''}`;
+  if (!properties?.phases) return summary + derived + (properties?.assumptions ?? []).map(note => `<p class="fine">${esc(note)}</p>`).join('');
   const coverage = 100 * properties.density_coverage_mole_fraction;
-  const elasticCoverage = 100 * properties.elasticity_coverage_mole_fraction;
   return `${summary}${derived}
-    <div class="studio-coverage"><span>Elasticity coverage</span><strong>${format(elasticCoverage)} mol%</strong>
-    <meter min="0" max="100" value="${elasticCoverage}" aria-label="Elasticity coverage in mol%"></meter></div>
     <div class="studio-coverage"><span>Density coverage</span><strong>${format(coverage)} mol%</strong>
     <meter min="0" max="100" value="${coverage}" aria-label="Density coverage in mol%"></meter></div>
     <ul class="studio-phase-coverage">${properties.phases.map(phase => {
@@ -210,7 +285,7 @@ function densityMarkup(properties, density) {
         `${format(model.value_g_cm3)} g/cm³ · ${model.source || `MatCalc DP · ${model.mapping?.mapping || 'local model'}`}` :
         phase.density_source || phase.phase_data?.reason || model?.reason || phase.reason || 'No applicable density reference';
       return `<li><strong>${esc(phase.label)}</strong><span>${esc(detail)}</span>
-        ${phase.elasticity?.assumption ? `<span>${esc(phase.elasticity.assumption)}</span>` : ''}</li>`;
+        </li>`;
     }).join('')}</ul>`;
 }
 
@@ -226,24 +301,49 @@ function balanceText(settings) {
   } catch { return 'Check composition'; }
 }
 
-function inlineFields(node) {
-  const settings = node.settings;
-  const input = (key, label, type, attributes) => `<label><span>${label}</span>
-    <input data-field="${key}" type="${type}" ${attributes} value="${esc(settings[key])}"></label>`;
-  if (node.type === 'composition') return selectField(settings, 'base', 'Base element', elementOptions) +
-    input('element', 'Addition element', 'text', 'maxlength="2" spellcheck="false"') +
-    input('amount', 'Addition (%)', 'number', 'step="any" min="0" max="100"') +
+function compositionFields(settings) {
+  const options = [['', 'Choose element'], ...elementOptions];
+  const reserved = new Set(settings.additions.map(row => row.element));
+  return selectField(settings, 'base', 'Base element', elementOptions.filter(([value]) => !reserved.has(value) || value === settings.base)) +
     selectField(settings, 'basis', 'Composition basis', [['mass', 'wt%'], ['atomic', 'at%']]) +
-    `<output class="studio-balance" data-balance>${esc(balanceText(settings))}</output>`;
-  return '';
+    `<div class="studio-composition-rows">${settings.additions.map(({element, amount}, index) => `
+      <div class="studio-composition-row">
+        <select aria-label="Addition ${index + 1} element" data-addition="${index}" data-addition-field="element">
+          ${options.filter(([value]) => !value || value === element || (value !== settings.base && !reserved.has(value)))
+            .map(([value, label]) => `<option value="${value}" ${value === element ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+        <input type="number" step="any" min="0" max="100" aria-label="Addition ${index + 1} (${settings.basis === 'mass' ? 'wt%' : 'at%'})"
+          data-addition="${index}" data-addition-field="amount" value="${esc(amount)}">
+        <button type="button" class="glass-button" data-remove-addition="${index}" aria-label="Remove addition ${index + 1}">×</button>
+      </div>`).join('')}</div>
+      <button type="button" class="secondary" data-add-element ${settings.additions.length >= 117 ? 'disabled' : ''}>Add element</button>
+      <output class="studio-balance" data-balance>${esc(balanceText(settings))}</output>`;
 }
 
 function settingsMarkup(node, catalog, components) {
   const s = node.settings;
-  const fields = inlineFields(node);
-  if (node.type === 'composition') return fields + `<label>Additional elements in the same basis
-    <input data-field="additionalElements" maxlength="240" placeholder="Mg 1.0, Si 0.6" value="${esc(s.additionalElements)}"></label>`;
-  if (fields) return fields;
+  if (node.type === 'composition') return compositionFields(s);
+  if (node.type === 'elementalDensity') return `<label>Elemental density data (JSON)
+    <textarea data-field="record" rows="9" maxlength="24576" spellcheck="false">${esc(s.record)}</textarea></label>
+    <p class="fine">Include the source, reference condition, and elements keyed by symbol. Each record uses density_g_cm3 and, for at%, molar_mass_g_mol.</p>`;
+  if (node.type === 'strengthening' || node.type === 'strengtheningSum') {
+    const fields = {solid_solution: 'solvent, solute_crss_mpa, maximum_mole_fraction, joint_solute_coverage',
+      particle_bypass: 'young_modulus_gpa, shear_modulus_gpa, burgers_vector_m, obstacles, test_condition (for spherical Orowan)',
+      grain_boundary: 'hall_petch_mpa_sqrt_m, grain_size_m',
+      dislocations: 'coefficient, shear_modulus_gpa, burgers_vector_m, dislocation_density_m2'};
+    return (node.type === 'strengthening' ? selectField(s, 'model', 'Mechanism', [
+      ['solid_solution', 'Solid solution (Labusch)'], ['particle_bypass', 'Precipitate bypass'],
+      ['grain_boundary', 'Grain boundary (Hall–Petch)'], ['dislocations', 'Dislocations (Taylor)'],
+    ]) : '') + `<label>Calibration and state parameters (JSON)
+      <textarea data-field="parameters" rows="8" maxlength="24576" spellcheck="false">${esc(s.parameters)}</textarea></label>
+      <p class="fine">Include phase, condition, source, applicability, and ${esc(fields[s.model] ||
+        'taylor_factor, matrix_friction_crss_mpa')}. Use matched coefficients and state inputs.</p>`;
+  }
+  if (node.type === 'textImage') return `<label>Text<textarea data-field="text" maxlength="1000" rows="4">${esc(s.text)}</textarea></label>
+    <label>Text size (px)<input data-field="size" type="number" min="12" max="120" value="${s.size}"></label>
+    <label>Text color<input data-field="color" type="color" value="${esc(s.color)}"></label>
+    <label>Background<input data-field="background" type="color" value="${esc(s.background)}"></label>` +
+    selectField(s, 'alignment', 'Alignment', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']]);
   if (node.type === 'schedule') return `<fieldset class="studio-schedule-editor">
       ${processingScheduleMarkup('studio-', s)}
       <p class="fine">Equilibrium at each thermal setpoint. Hold duration, quench medium, and cold work are recorded conditions.</p>
@@ -289,20 +389,32 @@ function settingsMarkup(node, catalog, components) {
     ${selectField(s, 'goal', 'Goal', [['minimize', 'Minimize'], ['maximize', 'Maximize'],
       ...(s.objective === 'phase_fraction' ? [['target', 'Match a target']] : [])])}
     ${s.objective === 'phase_fraction' && s.goal === 'target' ? `<label>Target (mol%)<input data-field="target" type="number" min="0" max="100" step="any" value="${esc(s.target)}"></label>` : ''}
+    <label>Constraint phase (optional)
+      <input data-field="minimumPhase" maxlength="64" spellcheck="false" value="${esc(s.minimumPhase)}"></label>
+    <label>Constraint minimum (mol%)
+      <input data-field="minimumPhasePercent" inputmode="decimal" maxlength="8" value="${esc(s.minimumPhasePercent)}"></label>
     <label>Minimum disordered FCC (mol%, optional)
       <input data-field="fccMinimum" inputmode="decimal" maxlength="8" value="${esc(s.fccMinimum)}"></label>
     <p class="fine">Samples the full range evenly, then refines the best and similar local optima.</p>`;
   if (node.type === 'phaseAssignment') return `<label><input type="checkbox" data-field="references"
-    ${s.references ? 'checked' : ''}> Look up Materials Project references</label>`;
+    ${s.references ? 'checked' : ''}> Use compatible reference properties</label>
+    <label><input type="checkbox" data-field="online" ${s.online ? 'checked' : ''}> Allow Materials Project lookups</label>`;
+  if (node.type === 'tracer') return `<label>Final phase or phase instance (optional)
+    <input data-field="phase" maxlength="240" placeholder="Automatic" value="${esc(s.phase)}"></label>`;
   if (node.type === 'density') return `<label><input type="checkbox" data-field="references" ${s.references ? 'checked' : ''}> Use compatible reference volumes</label>
     <label><input type="checkbox" data-field="parentDensity" ${s.parentDensity ? 'checked' : ''}> Allow disordered parent density</label>
     <label>Porosity (vol%)<input data-field="porosity" inputmode="decimal" value="${esc(s.porosity)}" maxlength="20"></label>
     <label>Porosity source<input data-field="porositySource" value="${esc(s.porositySource)}" maxlength="240"></label>`;
   if (node.type === 'solidification') return `<label>Temperature step (K)
     <input data-field="temperatureStep" type="number" min="1" max="25" step="any" value="${esc(s.temperatureStep)}"></label>`;
-  if (node.type === 'aluminumMechanical') return `<label>Condition and calibration JSON
+  if (node.type === 'transformation') return `<label>Imposed cooling rate (K/s)
+    <input data-field="coolingRate" type="number" min="0" step="any" value="${esc(s.coolingRate)}"></label>
+    <label>Koistinen–Marburger model and calibration (JSON)
+      <textarea data-field="parameters" rows="10" maxlength="24576" spellcheck="false">${esc(s.parameters)}</textarea></label>
+    <p class="fine">Requires a verified single parent phase and a matching composition, pressure and thermal history.</p>`;
+  if (node.type === 'fccMechanical') return `<label>Condition and calibration JSON
     <textarea data-field="parameters" rows="8" maxlength="24576" spellcheck="false">${esc(s.parameters)}</textarea></label>
-    <button type="button" class="secondary" data-al-mechanical-template>Download calibration template</button>`;
+    <button type="button" class="secondary" data-mechanical-template>Download calibration template</button>`;
   if (node.type === 'precipitation') return `<p class="fine">A matching preset loads automatically.</p>
     <details ${s.parameters ? 'open' : ''}><summary>Parameter overrides</summary>
       <label>Load parameters<input type="file" data-precipitation-file accept=".json,.kdb"></label>
@@ -333,7 +445,7 @@ function settingsMarkup(node, catalog, components) {
 
 export function initAlloyStudio(root, openDiagram) {
   const saved = savedWorkspace();
-  let graph = saved.graph, selected = graph.nodes.find(node => node.type === 'composition')?.id;
+  let graph = saved.graph, activeProject = saved.project, selected = graph.nodes.find(node => node.type === 'composition')?.id;
   let busy = false, opened = false, sourceCatalog, camera = {x: 24, y: 24, scale: 1};
   let gesture, armed, menuState, drawFrame, entryTimer, logEntries = [], suppressClick = false;
   let scheduleEditor, microstructureResize, drawMicrostructureSample, removedNode, opticalScreen;
@@ -351,18 +463,21 @@ export function initAlloyStudio(root, openDiagram) {
       <div class="studio-world"><svg aria-hidden="true" class="studio-wires"></svg><div class="studio-nodes"></div><div class="studio-reroutes"></div></div>
       <div class="studio-library" hidden><input type="search" placeholder="Search nodes…" aria-label="Search nodes"><div class="studio-matches"></div></div>
     </div><aside class="studio-inspector" aria-label="Node inspector"></aside>
-    <section class="studio-drawer studio-project" aria-label="Project" hidden><h2>Project</h2>
-      <button type="button" class="glass-button" data-action="starter">Al–Cu starter</button>
-      <button type="button" class="glass-button" data-action="optimization-starter">Al–Cu optimization starter</button>
-      <button type="button" class="glass-button" data-action="precipitation-starter">Ni–Al precipitation starter</button>
-      <button type="button" class="glass-button" data-action="blank">Blank workflow</button>
-      <label>Open workflow<input type="file" data-open-graph accept=".rutile,.json"></label>
-      <button type="button" class="glass-button" data-action="save">Export workflow</button>
-      <details><summary>Guided setup</summary>
+    </div>
+    <dialog class="studio-project panel" aria-labelledby="studio-project-heading">
+      <header><h2 id="studio-project-heading">Projects</h2>
+        <button type="button" class="glass-button" data-project-close autofocus aria-label="Close projects">×</button></header>
+      <section aria-labelledby="studio-user-projects"><h3 id="studio-user-projects">User Projects</h3>
+        <div class="studio-project-scroll"><div class="studio-project-row" data-user-projects></div></div></section>
+      <section aria-labelledby="studio-example-projects"><h3 id="studio-example-projects">Example Projects</h3>
+        <div class="studio-project-scroll"><div class="studio-project-row" data-example-projects></div></div></section>
+      <footer><label data-project-name-field hidden>Project name<input type="text" maxlength="100" data-project-name></label>
+        <label class="glass-button studio-project-import">Open workflow<input type="file" data-open-graph accept=".rutile,.json"></label>
+        <button type="button" class="glass-button" data-action="save">Export workflow</button>
         <button type="button" class="glass-button" data-open="optimize" data-alloy-mode="create">Create alloy</button>
         <button type="button" class="glass-button" data-open="optimize" data-alloy-mode="optimize">Optimize alloy</button>
-      </details>
-    </section></div>
+      </footer>
+    </dialog>
     <div class="studio-status"><output aria-live="polite">Ready</output><progress max="100" hidden aria-label="Calculation progress"></progress>
       <button type="button" class="glass-button" data-action="undo-remove" hidden>Undo removal</button>
       <button type="button" class="glass-button" data-action="cancel" hidden>Cancel</button>
@@ -381,21 +496,91 @@ export function initAlloyStudio(root, openDiagram) {
   const viewport = find('.studio-viewport'), world = find('.studio-world'), nodes = find('.studio-nodes');
   const wires = find('.studio-wires'), reroutes = find('.studio-reroutes'), inspector = find('.studio-inspector'), library = find('.studio-library');
   const search = library.querySelector('input'), matches = find('.studio-matches'), progress = find('progress');
-  const status = find('.studio-status output');
+  const status = find('.studio-status output'), projectPicker = find('.studio-project');
   const action = key => find(`[data-action="${key}"]`);
   const byId = id => graph.nodes.find(node => node.id === id);
-  const runs = createStudioRuns(() => graph, () => { persist(true); renderNodes(); renderInspector(); }, report, () => sourceCatalog);
+  const runs = createStudioRuns(() => graph, () => { persist(true); renderNodes(); renderInspector(); }, report, () => sourceCatalog, viewerAppearance);
   const openResearch = createReferenceResearch(find('.studio-research'), {
     escape: esc, format, apply: applyResearch, message: value => { status.textContent = value; },
   });
 
-  function persist(keepRemoval = false) {
+  function persist(keepRemoval = false, savedEntries) {
     if (!keepRemoval) removedNode = null;
     action('undo-remove').hidden = !removedNode;
-    const entries = [...runs.results.entries()].map(([id, {job, key}]) => [id, {job, key}]);
-    try { localStorage.setItem(storageKey, JSON.stringify({graph, runs: entries})); }
-    catch { status.textContent = 'Browser storage unavailable. Export the workflow to keep it.'; }
+    const entries = savedEntries ?? [...runs.results.entries()].flatMap(([id, {job, key, result}]) => {
+      if (job) return [[id, {job, key}]];
+      return ['elemental-density', 'strength-increment', 'strength-sum'].includes(result.kind) ? [[id, {key, local: true}]] : [];
+    });
+    const savedProject = JSON.stringify({graph, runs: entries, project: activeProject});
+    try {
+      localStorage.setItem(projectPrefix + activeProject, savedProject);
+      // Keep a small active-project pointer and the prior format readable during migration.
+      localStorage.setItem(storageKey, JSON.stringify({project: activeProject}));
+    } catch { status.textContent = 'Browser storage unavailable. Export the workflow to keep it.'; }
   }
+
+  function projectWorkspace(id) {
+    try { return restoreWorkspace(JSON.parse(localStorage.getItem(projectPrefix + id))); }
+    catch { return null; }
+  }
+
+  function projectCards() {
+    const card = (id, value) => {
+      const thumb = graphThumbnail(value, operations);
+      return `<button class="glass-button studio-project-card" type="button" data-project-id="${id}" aria-pressed="${id === activeProject}">
+        ${thumb ? `<img src="${esc(thumb.src)}" alt="">` : '<span></span>'}<span>${esc(value.name)}</span></button>`;
+    };
+    const users = new Map();
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(projectPrefix)) continue;
+      const id = key.slice(projectPrefix.length);
+      if (examples.has(id) || !/^[a-f0-9-]{36}$/.test(id)) continue;
+      const savedProject = projectWorkspace(id);
+      if (savedProject) users.set(id, savedProject.graph);
+    }
+    if (!examples.has(activeProject)) users.set(activeProject, graph);
+    find('[data-user-projects]').innerHTML = '<button class="glass-button studio-project-card studio-project-new" type="button" data-project-id="new">' +
+      '<span aria-hidden="true">+</span><span>New</span></button>' +
+      [...users].map(([id, value]) => card(id, value)).join('');
+    find('[data-example-projects]').innerHTML = [...examples].map(([id, create]) =>
+      card(id, id === activeProject ? graph : projectWorkspace(id)?.graph ?? create())).join('');
+    for (const button of projectPicker.querySelectorAll('[data-project-id]')) button.disabled = busy;
+    find('[data-project-name-field]').hidden = examples.has(activeProject);
+    find('[data-project-name]').value = graph.name;
+  }
+
+  let pickerTimer;
+  function openProjects() {
+    clearTimeout(pickerTimer);
+    if (projectPicker.open && !projectPicker.classList.contains('closing')) return;
+    projectCards();
+    projectPicker.classList.remove('closing');
+    if (!projectPicker.open) projectPicker.showModal();
+    action('project').setAttribute('aria-expanded', 'true');
+    try { sessionStorage.setItem(storageKey + '.pickerSeen', 'true'); } catch { /* Session storage is optional. */ }
+  }
+
+  function closeProjects() {
+    if (!projectPicker.open || projectPicker.classList.contains('closing')) return;
+    projectPicker.classList.add('closing');
+    action('project').setAttribute('aria-expanded', 'false');
+    const delay = document.body.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
+    pickerTimer = setTimeout(() => {
+      projectPicker.close();
+      projectPicker.classList.remove('closing');
+      action('project').focus({preventScroll: true});
+    }, delay);
+  }
+
+  projectPicker.addEventListener('keydown', event => {
+    if (event.key === 'Escape') event.stopPropagation();
+  });
+  projectPicker.addEventListener('cancel', event => { event.preventDefault(); closeProjects(); });
+  projectPicker.addEventListener('click', event => {
+    if (event.target !== projectPicker) return;
+    const bounds = projectPicker.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeProjects();
+  });
 
   function title(node) {
     return node.label || operations[node.type].title;
@@ -403,7 +588,10 @@ export function initAlloyStudio(root, openDiagram) {
 
   function resultNode(node) {
     if (node.type === 'viewer') return runs.upstream(node, 'phase');
-    if (node.type === 'microstructureViewer') return runs.upstream(node, 'microstructure');
+    if (node.type === 'microstructureViewer') {
+      const input = runs.upstream(node, 'microstructure');
+      return input && resultNode(input);
+    }
     return node;
   }
 
@@ -426,7 +614,7 @@ export function initAlloyStudio(root, openDiagram) {
     const settings = sourceNode?.settings;
     const mode = settings?.appearance ?? 'schematic';
     const record = settings?.[appearancePaletteKey(mode)];
-    const etchant = settings?.etchant.trim(), conditions = settings?.etchConditions.trim(), source = settings?.etchSource.trim();
+    const etchant = settings?.etchant?.trim(), conditions = settings?.etchConditions?.trim(), source = settings?.etchSource?.trim();
     const hasEtchReference = Boolean(etchant && conditions && source);
     return {mode, etchant, conditions, source, hasEtchReference, references: record?.references ?? {},
       colors: mode === 'etched' && !hasEtchReference ? {} : record?.colors ?? {}};
@@ -479,7 +667,7 @@ export function initAlloyStudio(root, openDiagram) {
     const issue =
       node.type === 'schedule' ? scheduleIssue(node.settings) :
       operations[node.type].run || operations[node.type].group === 'viewer' ||
-      ['phaseData', 'microstructureInput'].includes(node.type) ? runs.inputIssue(node) : null;
+      ['composition', 'phaseData', 'microstructureInput', 'elementalDensity'].includes(node.type) ? runs.inputIssue(node) : null;
     if (issue) return {text: issue, state: 'blocked'};
     if (stored && !current) return {text: 'Stale result', state: 'stale'};
     if (current) {
@@ -504,11 +692,24 @@ export function initAlloyStudio(root, openDiagram) {
         return {text: `${format(100 * value.samples.at(-1).solid_fraction_mole)} mol% solid`,
           state: value.state === 'completed' ? 'complete' : 'coverage'};
       }
-      if (node.type === 'aluminumMechanical') {
+      if (node.type === 'transformation') return {
+        text: `${format(100 * result.quench.phases[0].volume_fraction)} vol.% ${result.quench.phases[0].phase}`, state: 'complete',
+      };
+      if (node.type === 'fccMechanical') {
         const properties = Object.values(result.mechanical.properties);
         const count = properties.filter(row => row.state === 'estimated').length;
         return {text: `${count} of ${properties.length} properties estimated`,
           state: count === properties.length ? 'complete' : 'coverage'};
+      }
+      if (node.type === 'strengthening' || node.type === 'strengtheningSum') {
+        const value = result.increment ?? result;
+        return {text: `${format(value.value_mpa)} MPa · ${value.basis === 'crss' ? 'CRSS' : 'tensile'}`, state: 'complete'};
+      }
+      if (node.type === 'projectIcon') return {text: 'Project icon set', state: 'complete'};
+      if (node.type === 'elasticity') {
+        const value = result.properties.modulus;
+        return value.state === 'estimated' ? {text: `E ${format(value.young_modulus_gpa)} GPa`, state: 'complete'} :
+          {text: value.reason, state: 'coverage'};
       }
       if (node.type === 'density') {
         const density = result.properties?.density;
@@ -521,7 +722,7 @@ export function initAlloyStudio(root, openDiagram) {
       const set = result.phase_set || result.final;
       const count = set.phases.length;
       if (node.type === 'phaseAssignment') {
-        const unresolved = set.phases.filter(phase => !phase.reference && phase.phase_data?.state !== 'applicable').length;
+        const unresolved = set.phases.filter(phaseReferenceMissing).length;
         if (unresolved) return {text: `${unresolved} of ${count} phases need reference data`, state: 'coverage'};
       }
       return {text: `${count} ${count === 1 ? 'phase' : 'phases'} · ${format(set.temperature_k)} K`, state: 'complete'};
@@ -540,7 +741,8 @@ export function initAlloyStudio(root, openDiagram) {
     nodes.innerHTML = graph.nodes.map(node => {
       const operation = operations[node.type];
       const variable = variableKinds[node.type];
-      const fields = node.type === 'composition' && runs.upstream(node, 'candidate') ? '' : inlineFields(node);
+      const fields = node.type === 'composition' && !runs.upstream(node, 'candidate')
+        ? `<output class="studio-balance" data-balance>${esc(balanceText(node.settings))}</output>` : '';
       const pinRows = (io, direction) => Object.entries(io || {}).map(([key, pin]) => {
         const connected = graph.edges.some(edge => direction === 'output' ? edge[0] === node.id && edge[1] === key : edge[2] === node.id && edge[3] === key);
         return `<button type="button" class="studio-pin ${direction}${connected ? ' connected' : ''}${variable ? ' studio-variable-port' : ''}" data-pin="${key}"
@@ -667,10 +869,10 @@ export function initAlloyStudio(root, openDiagram) {
     action('run').disabled = busy;
     action('cancel').hidden = !busy;
     action('undo-remove').disabled = busy;
-    for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-assessment-file], [data-disconnect], [data-remove], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) {
+    for (const control of inspector.querySelectorAll('[data-field], [data-addition], [data-add-element], [data-remove-addition], [data-source-file], [data-assessment-file], [data-disconnect], [data-remove], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) {
       control.disabled = busy;
     }
-    for (const key of ['starter', 'optimization-starter', 'blank']) action(key).disabled = busy;
+    for (const button of projectPicker.querySelectorAll('[data-project-id]')) button.disabled = busy;
     find('[data-open-graph]').disabled = busy;
     updateInspectorState();
     draw();
@@ -719,7 +921,7 @@ export function initAlloyStudio(root, openDiagram) {
     const seed = node.type === 'optimizer' && runs.upstream(node, 'composition');
     const manualSeed = seed?.type === 'composition' && !runs.upstream(seed, 'candidate');
     const context = node.type === 'assessmentFile' ? compositionContext(byId(outgoing.find(edge => edge[3] === 'assessment')?.[2])) : [];
-    const settings = override ? `<p>Using Best Composition from ${esc(title(override))}.</p>` :
+    const settings = override ? `<p>Using Optimized Composition from ${esc(title(override))}.</p>` :
       node.type === 'phaseColors' ? phaseColorsMarkup(node.settings, connectedPhaseKeys(node), esc)
       : settingsMarkup(node, sourceCatalog, context);
     const appearance = viewerAppearance(node);
@@ -731,7 +933,7 @@ export function initAlloyStudio(root, openDiagram) {
       ${settings ? `<section class="studio-inspector-card studio-settings">${node.type === 'schedule' ? '' : '<h3>Inputs</h3>'}${settings}</section>` : ''}
       ${node.type === 'optimizer' ? `<section class="studio-inspector-card studio-search-plots">
         <h3 tabindex="-1">Search progress</h3><svg data-optimizer-inspector class="studio-optimizer-plot" role="img" aria-label="Objective vs composition"></svg>
-        <p class="fine">Cyan band · working interval. Green ring · best feasible sample. Amber · below FCC limit. × · unavailable value.</p>
+        <p class="fine">Cyan band · working interval. Green ring · best feasible sample. Amber · below phase-fraction limit. × · unavailable value.</p>
         <details open><summary>Best feasible density over search time</summary>
           <svg data-optimizer-history class="studio-optimizer-plot" role="img" aria-label="Best feasible density vs elapsed time"></svg></details></section>` : ''}
       ${node.type === 'phaseAssignment' ? `<section class="studio-inspector-card"><h3>Phases</h3>
@@ -750,6 +952,11 @@ export function initAlloyStudio(root, openDiagram) {
       <details><summary>Connections (${inputs.length + outgoing.length})</summary><ul>${wiresMarkup}</ul></details>
       <details><summary>Nodes (${graph.nodes.length})</summary>${nodeList()}</details>
       <button type="button" class="secondary studio-remove" data-remove ${busy ? 'disabled' : ''}>Remove node</button>`;
+    if (node.type === 'textImage' && !runs.inputIssue(node)) {
+      const image = runs.imageOutput(node);
+      if (image) inspector.querySelector('.studio-settings').insertAdjacentHTML('beforeend',
+        `<img class="studio-image-result" src="${esc(image.src)}" alt="Rendered text preview">`);
+    }
     updateInspectorState();
     if (node.type === 'schedule') {
       scheduleEditor = initProcessingEvents(values => editSchedule(node, values),
@@ -779,7 +986,7 @@ export function initAlloyStudio(root, openDiagram) {
       microstructureResize = new ResizeObserver(drawMicrostructureSample);
       microstructureResize.observe(canvas);
     }
-    if (busy) for (const control of inspector.querySelectorAll('[data-field], [data-source-file], [data-assessment-file], [data-precipitation-file], [data-microstructure-file], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) control.disabled = true;
+    if (busy) for (const control of inspector.querySelectorAll('[data-field], [data-addition], [data-add-element], [data-remove-addition], [data-source-file], [data-assessment-file], [data-precipitation-file], [data-microstructure-file], [data-mp-phase], [data-add-phase-data], [data-owner], fieldset, [data-phase-color-editor] :is(input, button)')) control.disabled = true;
     if (node.type === 'optimizer') renderOptimizerPlots(node);
     refreshPinHints();
   }
@@ -1044,14 +1251,16 @@ export function initAlloyStudio(root, openDiagram) {
 
   function filterLibrary() {
     const from = menuState?.from;
+    const owner = from && byId(from.id);
+    const origin = from?.direction === 'input' ? inputPort(owner, from.pin) : operations[owner?.type]?.outputs?.[from?.pin];
     const query = search.value.trim().toLowerCase();
     const groups = nodeLibrary.map(group => ({
       ...group,
       buttons: group.nodes.flatMap(([key, operation]) => {
         const ports = from ? Object.entries((from.direction === 'input' ? operation.outputs : operation.inputs) || {})
-          .filter(([pin, port]) => port.type === from.type &&
-            (from.direction === 'input' ? from.pin !== 'candidate' || key === 'optimizer' :
-              pin !== 'candidate' || byId(from.id).type === 'optimizer')) : [['', null]];
+          .filter(([pin, port]) => from.direction === 'input'
+            ? compatiblePorts(port, origin) && (from.pin !== 'candidate' || key === 'optimizer')
+            : compatiblePorts(origin, port) && (pin !== 'candidate' || owner.type === 'optimizer')) : [['', null]];
         return (operation.title.toLowerCase().includes(query) || key.toLowerCase().includes(query))
           ? ports.map(([pin, port]) => `<button type="button" data-add="${key}" data-to-pin="${pin}">${operation.title}${port ? ` · ${port.label}` : ''}</button>`)
           : [];
@@ -1223,7 +1432,8 @@ export function initAlloyStudio(root, openDiagram) {
       await runTargets([target], true);
       return;
     }
-    const connected = graph.nodes.filter(node => operations[node.type].run && graph.edges.some(edge => edge[2] === node.id));
+    const connected = graph.nodes.filter(node => operations[node.type].run &&
+      (node.type === 'strengthening' || graph.edges.some(edge => edge[2] === node.id)));
     const ready = connected.filter(node => !runs.inputIssue(node));
     if (!ready.length && connected.length) {
       status.textContent = `${title(connected[0])} · ${runs.inputIssue(connected[0])}`;
@@ -1244,20 +1454,33 @@ export function initAlloyStudio(root, openDiagram) {
     }
   }
 
-  function setGraph(next) {
+  function setGraph(next, project = null, entries = []) {
     if (busy) return;
+    persist();
     next.researchProject ||= crypto.randomUUID();
     graph = next;
+    activeProject = project ?? graph.researchProject;
     selected = graph.nodes[0]?.id;
     armed = null;
     closeLibrary();
     runs.results.clear();
     messages.clear();
-    persist();
+    logEntries = [];
+    find('.studio-log ol').replaceChildren();
+    persist(false, entries);
     renderNodes();
     renderInspector();
     fit();
     status.textContent = 'Ready';
+    closeProjects();
+    restoreRuns(entries);
+  }
+
+  function restoreRuns(entries) {
+    if (!entries.length) return;
+    busy = true;
+    refreshStatuses();
+    restorePending = runs.restore(entries).finally(() => { busy = false; renderNodes(); renderInspector(); });
   }
 
   function download(filename, value) {
@@ -1275,7 +1498,9 @@ export function initAlloyStudio(root, openDiagram) {
       if (file.size > 1024 * 1024) throw new Error('Choose a workflow file of at most 1 MiB.');
       const value = JSON.parse(await file.text());
       if (value.format !== 'rutile' || value.schema_version !== 1 || value.kind !== 'workflow') throw new Error('Choose a Rutile workflow.');
-      setGraph(restoreGraph(value.payload));
+      const imported = restoreGraph(value.payload);
+      imported.researchProject = crypto.randomUUID();
+      setGraph(imported);
     } catch (error) { status.textContent = error.message; }
   }
 
@@ -1340,9 +1565,7 @@ export function initAlloyStudio(root, openDiagram) {
       const best = runs.current(optimizer)?.result.best;
       const seed = runs.upstream(optimizer, 'composition');
       if (busy || !best || seed?.type !== 'composition' || runs.upstream(seed, 'candidate')) return;
-      const [first, ...others] = best.additions;
-      Object.assign(seed.settings, {element: first.element, amount: first.maximum,
-        additionalElements: others.map(row => `${row.element} ${row.maximum}`).join(', ')});
+      seed.settings.additions = best.additions.map(row => ({element: row.element, amount: row.maximum}));
       messages.clear();
       persist();
       renderNodes();
@@ -1367,6 +1590,22 @@ export function initAlloyStudio(root, openDiagram) {
       updatePhaseColors(source, colors);
       renderInspector();
       inspector.querySelector('[data-phase-color-form] input')?.focus();
+    } else if (button.hasAttribute('data-add-element') || button.dataset.removeAddition !== undefined) {
+      const node = byId(selected);
+      if (busy || node?.type !== 'composition') return;
+      const rows = node.settings.additions;
+      if (button.hasAttribute('data-add-element')) {
+        if (rows.length >= 117) return;
+        rows.push({element: '', amount: null});
+      }
+      else rows.splice(Number(button.dataset.removeAddition), 1);
+      messages.clear();
+      persist();
+      renderNodes();
+      renderInspector();
+      const focus = button.hasAttribute('data-add-element') ?
+        inspector.querySelector(`[data-addition="${rows.length - 1}"][data-addition-field="element"]`) : inspector.querySelector('[data-add-element]');
+      focus?.focus();
     } else if (button.hasAttribute('data-precipitation-template')) {
       download('rutile-precipitation-parameters.json', {schema_version: 1, source: '',
         matrix_molar_volume_m3_mol_atoms: null, matrix_atoms_per_cell: null, bulk_nucleation_sites_m3: null,
@@ -1374,8 +1613,8 @@ export function initAlloyStudio(root, openDiagram) {
     } else if (button.hasAttribute('data-optical-template')) {
       download('rutile-phase-reflectance.json', [{label: '', source: '', surface_condition: '',
         temperature_k: null, composition_mole_fraction: {}, reflectance: [[380, null], [780, null]]}]);
-    } else if (button.hasAttribute('data-al-mechanical-template')) {
-      download('rutile-aluminum-calibration.json', {schema_version: 1,
+    } else if (button.hasAttribute('data-mechanical-template')) {
+      download('rutile-fcc-calibration.json', {schema_version: 1, matrix_element: '', matrix_phase: '',
         condition: {temperature_k: null, strain_rate_per_s: null, orientation: '', specimen: '',
           gauge_length_mm: null, gauge_cross_section_mm2: null},
         flow: {source: '', applicability: '', validity: {temperature_k: [null, null],
@@ -1393,7 +1632,19 @@ export function initAlloyStudio(root, openDiagram) {
             number_density_m3: null, volume_fraction: null}]}]});
     } else {
       const key = button.dataset.action;
-      if (['project', 'inspector', 'log'].includes(key)) togglePanel(key);
+      if (button.hasAttribute('data-project-close') || button.dataset.open === 'optimize' && projectPicker.contains(button)) closeProjects();
+      else if (button.dataset.projectId && !busy) {
+        const id = button.dataset.projectId;
+        if (id === activeProject) closeProjects();
+        else if (id === 'new') setGraph({version: 4, name: 'Untitled workflow', nodes: [], edges: []});
+        else {
+          const stored = projectWorkspace(id);
+          if (stored) setGraph(stored.graph, id, stored.runs);
+          else if (examples.has(id)) setGraph(restoreGraph(examples.get(id)()), id);
+        }
+      }
+      else if (key === 'project') openProjects();
+      else if (['inspector', 'log'].includes(key)) togglePanel(key);
       else if (key === 'undo-remove') undoRemoval();
       else if (key === 'add') { if (library.hidden) openLibrary(viewport.clientWidth * .45, 16, armed); else closeLibrary(); }
       else if (key === 'fit') fit();
@@ -1402,11 +1653,6 @@ export function initAlloyStudio(root, openDiagram) {
       else if (key === 'run') await run();
       else if (key === 'cancel') {
         try { await runs.cancel(); } catch (error) { status.textContent = error.message; }
-      } else if (['starter', 'optimization-starter', 'precipitation-starter', 'blank'].includes(key)) {
-        setGraph(key === 'starter' ? starter() : key === 'optimization-starter' ? optimizationStarter() :
-          key === 'precipitation-starter' ? precipitationStarter() :
-          {version: 3, name: 'Untitled workflow', nodes: [], edges: []});
-        togglePanel('project', false);
       } else if (key === 'save') {
         download('alloy-workflow.rutile', {format: 'rutile', schema_version: 1, kind: 'workflow',
           document_id: crypto.randomUUID(), created_at_utc: new Date().toISOString(), name: graph.name, payload: graph, attachments: []});
@@ -1476,6 +1722,14 @@ export function initAlloyStudio(root, openDiagram) {
 
   root.addEventListener('change', event => {
     const control = event.target;
+    if (control.hasAttribute('data-project-name')) {
+      graph.name = control.value.trim() || graph.name;
+      control.value = graph.name;
+      projectPicker.querySelector('[data-project-id][aria-pressed="true"] span:last-child').textContent = graph.name;
+      name.textContent = graph.name;
+      persist(true);
+      return;
+    }
     if (control.hasAttribute('data-open-graph')) { void openFile(control.files[0]); control.value = ''; return; }
     const card = control.closest('[data-node]');
     const node = byId(card?.dataset.node ?? selected);
@@ -1523,6 +1777,37 @@ export function initAlloyStudio(root, openDiagram) {
       messages.clear(); persist(); refreshStatuses();
       return;
     }
+    if (control.dataset.additionField && node.type === 'composition') {
+      const row = node.settings.additions[Number(control.dataset.addition)];
+      if (!row) return;
+      if (control.type === 'number') {
+        const amount = control.valueAsNumber;
+        const others = node.settings.additions.reduce((sum, other) => sum + (other === row ? 0 : other.amount ?? 0), 0);
+        if (Number.isFinite(amount) && (!(amount > 0) || amount + others >= 100)) {
+          control.value = row.amount ?? '';
+          status.textContent = 'Enter a positive addition that leaves a positive base balance.';
+          return;
+        }
+        row.amount = Number.isFinite(amount) ? amount : null;
+      } else {
+        if (control.value && (control.value === node.settings.base ||
+            node.settings.additions.some(other => other !== row && other.element === control.value))) {
+          control.value = row.element;
+          return;
+        }
+        row.element = control.value;
+      }
+      const balance = inspector.querySelector('[data-balance]');
+      balance.textContent = balanceText(node.settings);
+      persist();
+      messages.clear();
+      renderNodes();
+      if (control.type !== 'number') {
+        renderInspector();
+        inspector.querySelector(`[data-addition="${control.dataset.addition}"][data-addition-field="element"]`)?.focus();
+      }
+      return;
+    }
     if (!control.dataset.field) return;
     const key = control.dataset.field;
     if (node.type === 'phaseData') {
@@ -1556,9 +1841,9 @@ export function initAlloyStudio(root, openDiagram) {
     if (filePreset) node.settings.file = null;
     messages.clear();
     persist();
-    if (filePreset || key === 'firstPrinciples' || key === 'temperatureMode' ||
+    if (filePreset || (node.type === 'composition' && ['base', 'basis'].includes(key)) || node.type === 'textImage' || key === 'model' || key === 'firstPrinciples' || key === 'temperatureMode' ||
         (node.type === 'optimizer' && ['goal', 'objective'].includes(key))) {
-      if (filePreset) renderNodes();
+      if (filePreset || node.type === 'composition') renderNodes();
       renderInspector();
       inspector.querySelector(`[data-field="${key}"]`)?.focus({preventScroll: true});
     } else {
@@ -1808,17 +2093,20 @@ export function initAlloyStudio(root, openDiagram) {
       void thermodynamicLibrary.open().catch(error => { status.textContent = error.message; });
       if (opened) return;
       opened = true;
+      let showPicker = true;
+      try { showPicker = !sessionStorage.getItem(storageKey + '.pickerSeen'); } catch { /* Browser-local session storage is optional. */ }
+      if (showPicker) setTimeout(() => {
+        if (root.closest('[hidden]')) { opened = false; return; }
+        try { if (sessionStorage.getItem(storageKey + '.pickerSeen')) return; } catch { /* Session storage is optional. */ }
+        openProjects();
+      }, document.body.dataset.motion === 'reduced' ? 0 : 2100);
       requestAnimationFrame(fit);
       void studioApi('/api/processing/sources').then(value => {
         sourceCatalog = value;
         refreshStatuses();
         if (Object.hasOwn(fileKinds, byId(selected)?.type)) renderInspector();
       }).catch(() => {});
-      if (saved.runs.length) {
-        busy = true;
-        refreshStatuses();
-        restorePending = runs.restore(saved.runs).finally(() => { busy = false; renderNodes(); renderInspector(); });
-      }
+      restoreRuns(saved.runs);
     },
   };
 }

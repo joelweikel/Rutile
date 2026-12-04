@@ -213,7 +213,8 @@ def estimate_properties(result, masses, client, density_models=None, phase_choic
                     row["reason"] = reason
         except ReferenceUnavailable as exc:
             row["reason"] = str(exc)
-    if client is not None:
+    include_elasticity = not result["settings"].get("density_only", False)
+    if client is not None and include_elasticity:
         _find_elasticity(rows, translated, client, payloads, source_sha256)
     if enabled:
         from rutile3.data.aluminum_phase_properties import attach_aluminum_phase_reference
@@ -226,7 +227,7 @@ def estimate_properties(result, masses, client, density_models=None, phase_choic
         data = phase_choices.get(row.get("instance_id"), {}).get("data")
         if data:
             attach_phase_data(row, data, result["final"]["temperature_k"], result["settings"]["pressure_pa"])
-    estimates = aggregate(rows, masses)
+    estimates = aggregate(rows, masses, include_elasticity=include_elasticity)
     estimates["requested_temperature_k"] = result["final"]["temperature_k"]
     estimates["requested_pressure_pa"] = result["settings"]["pressure_pa"]
     estimates["reference_payloads"] = payloads

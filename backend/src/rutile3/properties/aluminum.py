@@ -1,8 +1,10 @@
-"""Conditional flow, indentation and fracture calculations for an FCC Al matrix."""
+"""Conditional flow, indentation and fracture calculations for a calibrated FCC matrix."""
 
 from math import exp, expm1, log, pi, sqrt
 
 from scipy.optimize import brentq
+
+from rutile3.properties.strengthening import dislocation_crss, grain_boundary_increment, solid_solution_crss
 
 
 def unavailable(reason):
@@ -52,7 +54,7 @@ def particle_bypass(obstacle, population, flow, solutes, condition=None):
     return shear * burgers * log(1.225 * thickness / burgers) / (2 * pi * sqrt(1 - poisson) * spacing)
 
 
-def calculate_aluminum_mechanical(microstructure, parameters):
+def calculate_fcc_mechanical(microstructure, parameters):
     sample = microstructure.samples[-1]
     composition = sample.matrix_composition_mole_fraction
     flow = parameters.flow
@@ -60,17 +62,20 @@ def calculate_aluminum_mechanical(microstructure, parameters):
     obstacles = {item.phase: item for item in deformation.particle_obstacles}
     populations = {item.phase: item for item in sample.precipitates if item.volume_fraction != 0}
     gaps = []
-    if not composition or composition.get("AL", 0) <= .5:
-        gaps.append("The final sample needs a majority-Al matrix composition on a mole basis.")
+    solvent = parameters.matrix_element
+    if not composition or composition.get(solvent, 0) <= .5:
+        gaps.append(f"The final sample needs a majority-{solvent} matrix composition on a mole basis.")
+    if parameters.matrix_phase is not None and microstructure.matrix_phase != parameters.matrix_phase:
+        gaps.append("The final sample does not have the calibrated FCC matrix phase.")
     if any(item.volume_fraction is None for item in sample.precipitates):
         gaps.append("Supply the final volume fraction of each particle population.")
     elif sum(item.volume_fraction for item in sample.precipitates) >= 1:
-        gaps.append("Particle volume fractions must leave a continuous aluminum matrix for the flow model.")
+        gaps.append("Particle volume fractions must leave a continuous FCC matrix for the flow model.")
     if microstructure.matrix_phase in populations:
         gaps.append("The matrix phase cannot also be a particle obstacle.")
     if populations.keys() != obstacles.keys():
         gaps.append("Supply an applicable bypass model for each present particle population.")
-    solutes = {element: amount for element, amount in (composition or {}).items() if element != "AL" and amount > 0}
+    solutes = {element: amount for element, amount in (composition or {}).items() if element != solvent and amount > 0}
     missing = sorted(solutes.keys() - flow.solute_crss_mpa.keys())
     if missing:
         gaps.append("Missing solid-solution coefficients for " + ", ".join(missing) + ".")
@@ -92,9 +97,7 @@ def calculate_aluminum_mechanical(microstructure, parameters):
     if gaps:
         return missing_flow(gaps)
 
-    shear = flow.shear_modulus_gpa * 1000
     modulus = flow.young_modulus_gpa * 1000
-    burgers = flow.burgers_vector_m
     try:
         bypass = {phase: particle_bypass(obstacles[phase], population, flow, solutes, condition)
                   for phase, population in populations.items()}
@@ -102,15 +105,16 @@ def calculate_aluminum_mechanical(microstructure, parameters):
         return missing_flow([str(error)])
     crss = {
         "matrix_friction": flow.base_crss_mpa,
-        "solid_solution": sum(flow.solute_crss_mpa[e] ** 1.5 * x for e, x in solutes.items()) ** (2 / 3),
-        "dislocations": flow.taylor_dislocation_coefficient * shear * burgers * sqrt(deformation.dislocation_density_m2),
+        "solid_solution": solid_solution_crss(solutes, flow.solute_crss_mpa),
+        "dislocations": dislocation_crss(flow.taylor_dislocation_coefficient, flow.shear_modulus_gpa,
+                                         flow.burgers_vector_m, deformation.dislocation_density_m2),
         "particle_bypass": sqrt(sum(value**2 for value in bypass.values())),
     }
     transformation = {phase: obstacles[phase].transformation_crss_mpa for phase in populations
                       if obstacles[phase].transformation_crss_mpa is not None}
     if transformation:
         crss["particle_transformation"] = sum(transformation.values())
-    grain = flow.hall_petch_mpa_sqrt_m / sqrt(deformation.grain_size_m)
+    grain = grain_boundary_increment(flow.hall_petch_mpa_sqrt_m, deformation.grain_size_m)
     initial = flow.taylor_factor * sum(crss.values()) + grain
     scale = flow.characteristic_plastic_strain
     increment = flow.saturation_increment_mpa
@@ -207,7 +211,7 @@ def calculate_aluminum_mechanical(microstructure, parameters):
             "calibrated_plastic_strain_range": [0, limit],
             "properties": {"proof_stress": proof_result, "tensile_strength": tensile, "hardness": hardness,
                            "crack_initiation": crack, "elongation_at_break": elongation},
-            "assumptions": ["Isotropic FCC aluminum flow with additive matrix terms and a condition-calibrated Voce law.",
+            "assumptions": ["Isotropic FCC flow with additive matrix terms and a condition-calibrated Voce law.",
                             *(["The solute strengthening term superposes the supplied coefficients without explicit solute interactions."]
                               if joint_coverage else []),
                             "Particle bypass uses the specified spacing, theta-prime plate or dilute spherical looping model for each population.",
@@ -218,3 +222,8 @@ def missing_flow(gaps):
     return {"state": "unavailable", "gaps": gaps,
             "properties": {key: unavailable("The processed state or flow calibration is incomplete.") for key in
                            ("proof_stress", "tensile_strength", "hardness", "crack_initiation", "elongation_at_break")}}
+
+
+def calculate_aluminum_mechanical(microstructure, parameters):
+    # Historical records established the FCC structure without binding a model label.
+    return calculate_fcc_mechanical(microstructure, parameters.model_copy(update={"matrix_phase": microstructure.matrix_phase}))

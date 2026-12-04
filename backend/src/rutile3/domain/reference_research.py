@@ -64,7 +64,7 @@ class Candidate(ResearchModel):
     method: Literal["measured", "computed", "model"]
     space_group: int = Field(ge=1, le=230)
     ordering: Literal["disordered", "ordered", "unknown"] = "unknown"
-    composition_mole_fraction: dict[Element, Annotated[float, Field(ge=0, le=1)]] = Field(min_length=1, max_length=20)
+    composition_mole_fraction: dict[Element, Annotated[float, Field(ge=0, le=1)]] = Field(min_length=1, max_length=118)
     temperature_k: float = Field(gt=0, le=4000)
     pressure_pa: float = Field(gt=0, le=1e9)
     values: dict[Literal["density", "bulk_modulus", "shear_modulus"], PropertyValue] = Field(min_length=1)

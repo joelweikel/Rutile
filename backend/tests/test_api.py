@@ -95,6 +95,50 @@ def test_studio_diagram_is_saved_as_a_preferable_library_version(client, monkeyp
     assert result["provenance"]["sha256"] == key
 
 
+def test_grade5_quench_workflow_uses_the_solved_parent_phase(client, monkeypatch, tmp_path):
+    monkeypatch.setattr("rutile3.jobs.manager.WORKSPACE", tmp_path)
+    monkeypatch.setattr(module, "jobs", module.JobManager())
+    source = BUNDLED_SOURCE_ROOT / "ti" / "mc_ti_v203.tdb"
+    assessment = client.post("/api/databases", json={"filename": source.name,
+                             "content": b64encode(source.read_bytes()).decode(), "encoding": "base64"})
+    assert assessment.status_code == 200, assessment.text
+
+    def complete(path, settings):
+        response = client.post(path, json=settings)
+        assert response.status_code == 202, response.text
+        job = response.json()["id"]
+        deadline = monotonic() + 40
+        while (status := client.get(f"/api/jobs/{job}").json())["state"] == "running" and monotonic() < deadline:
+            sleep(.1)
+        assert status["state"] == "completed", status
+        return job, client.get(f"/api/jobs/{job}/result").json()
+
+    equilibrium_id, equilibrium = complete("/api/workflow/equilibrium", {
+        "family": "TI", "database_id": assessment.json()["id"], "source_only": True,
+        "composition_mode": "fixed", "route": "heat_treatment",
+        "additions": [{"element": element, "minimum": amount, "maximum": amount}
+                      for element, amount in [("AL", 6), ("V", 4)]],
+        "events": [{"kind": "anneal", "temperature_k": 1323.15, "hold_s": 3600},
+                   {"kind": "quench", "temperature_k": 298.15, "medium": "water"}],
+    })
+    body = {"equilibrium_job": equilibrium_id, "cooling_rate_k_s": 525}
+    _, result = complete("/api/workflow/titanium-quench", body)
+    quench = result["quench"]
+    martensite, retained_beta = quench["phases"]
+    parent, = equilibrium["states"][1]["phases"]
+    assert quench["solution_state"]["phases"] == [parent]
+    assert parent["substitutional_disorder"]["state"] == "disordered"
+    assert quench["target_equilibrium"] == equilibrium["final"]
+    assert martensite["composition"] == retained_beta["composition"] == parent["composition"]
+    # Numerical regression against the analytical KM endpoint, not a measured phase fraction.
+    assert martensite["volume_fraction"] == pytest.approx(1 - exp(-0.005 * (575 - 25)), abs=1e-6)
+    assert martensite["volume_fraction"] + retained_beta["volume_fraction"] == pytest.approx(1, abs=1e-6)
+    assert quench["reference"]["origin"] == "measured"
+    assert quench["mechanical"]["state"] == "unavailable"
+    assert result["provenance"]["source_sha256"] == equilibrium["provenance"]["source_sha256"]
+    assert client.post("/api/workflow/titanium-quench", json={**body, "cooling_rate_k_s": 410}).status_code == 422
+
+
 def test_workflow_optimizer_passes_the_best_sample_to_equilibrium(client, monkeypatch, tmp_path):
     monkeypatch.setattr("rutile3.jobs.manager.WORKSPACE", tmp_path)
     monkeypatch.setattr(module, "jobs", module.JobManager())

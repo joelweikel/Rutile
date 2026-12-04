@@ -224,7 +224,7 @@ export function maximumParticleRadius(value) {
   return maximum;
 }
 
-export function renderMicrostructureCanvas(canvas, value, sample, maximumRadius, format, appearance, grainBoundaries = false) {
+export function renderMicrostructureCanvas(canvas, value, sample, maximumRadius, format, appearance, grainBoundaries = false, imageSize = null) {
   const {colors, mode, hasEtchReference} = appearance;
   const populations = sample?.precipitates.filter(phase => Number.isFinite(phase.volume_fraction) && phase.volume_fraction > 0) || [];
   let message = '';
@@ -236,9 +236,9 @@ export function renderMicrostructureCanvas(canvas, value, sample, maximumRadius,
   canvas.setAttribute('aria-label', message || `Schematic at ${format(sample.time_s)} seconds. ${populations
     .map(phase => `${phase.phase} ${format(100 * phase.volume_fraction)} volume percent`).join(', ')}.`);
 
-  const width = canvas.clientWidth || 204;
-  const height = canvas.clientHeight || 122;
-  const density = window.devicePixelRatio || 1;
+  const width = imageSize?.width ?? (canvas.clientWidth || 204);
+  const height = imageSize?.height ?? (canvas.clientHeight || 122);
+  const density = imageSize ? 1 : window.devicePixelRatio || 1;
   const pixelWidth = Math.round(width * density), pixelHeight = Math.round(height * density);
   if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
   if (canvas.height !== pixelHeight) canvas.height = pixelHeight;

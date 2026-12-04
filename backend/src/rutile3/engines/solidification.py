@@ -32,7 +32,8 @@ def calculate_solidification(converted, upstream, settings, progress):
         temperature = state["temperature_k"]
     minimum = upstream["settings"]["final_temperature_k"]
     step = settings["temperature_step_k"]
-    solute_indices = [index for index, element in enumerate(components) if element != "AL"]
+    dependent = max(components, key=composition.get)
+    solute_indices = [index for index, element in enumerate(components) if element != dependent]
     remaining = initial.copy()
     stored = {}
     samples = []

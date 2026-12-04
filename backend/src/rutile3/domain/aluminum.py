@@ -1,4 +1,4 @@
-"""Condition and calibration records for an aluminum mechanical calculation."""
+"""Calibration records for condition-specific FCC mechanical calculations."""
 
 from math import fsum
 from typing import Annotated, Literal
@@ -33,8 +33,6 @@ class JointSoluteCoverage(Record):
     @model_validator(mode="after")
     def validate_envelope(self):
         ranges = self.solute_mole_fraction.values()
-        if "AL" in self.solute_mole_fraction:
-            raise ValueError("Aluminum must be omitted from the joint solute coverage.")
         if any(low > high or high == 0 for low, high in ranges):
             raise ValueError("Joint solute bounds must be ascending with positive upper bounds.")
         low, high = self.total_solute_mole_fraction
@@ -63,8 +61,6 @@ class CalibrationRange(Record):
     def ordered_ranges(self):
         if self.temperature_k[0] > self.temperature_k[1] or self.strain_rate_per_s[0] > self.strain_rate_per_s[1]:
             raise ValueError("Calibration range limits must be in ascending order.")
-        if "AL" in self.solute_mole_fraction:
-            raise ValueError("Aluminum is the solvent and must be omitted from the solute range.")
         if any(high > self.solute_mole_fraction.get(element, 0)
                for coverage in self.joint_solute_coverage for element, (_, high) in coverage.solute_mole_fraction.items()):
             raise ValueError("Joint solute bounds must stay within the calibration's per-solute maxima.")
@@ -167,8 +163,11 @@ class UniformFractureCalibration(Record):
     source: Source
 
 
-class AluminumMechanicalInputs(Record):
+class FCCMechanicalInputs(Record):
     schema_version: Literal[1] = 1
+    model: Literal["fcc_voce"] = "fcc_voce"
+    matrix_element: Element
+    matrix_phase: Phase | None
     condition: TensileCondition
     flow: FlowCalibration
     deformation: DeformationState
@@ -176,14 +175,31 @@ class AluminumMechanicalInputs(Record):
     crack: CrackCondition | None = None
     uniform_fracture: UniformFractureCalibration | None = None
 
+    @model_validator(mode="after")
+    def matrix_scope(self):
+        if self.matrix_element in self.flow.validity.solute_mole_fraction or self.matrix_element in self.flow.solute_crss_mpa:
+            raise ValueError("Omit the solvent from the solute calibration records.")
+        if self.matrix_element != "AL" and any(item.model == "theta_prime_plate" for item in self.deformation.particle_obstacles):
+            raise ValueError("The theta-prime plate calibration requires an Al matrix.")
+        return self
 
-class WorkflowAluminumMechanical(Record):
+
+class AluminumMechanicalInputs(FCCMechanicalInputs):
+    matrix_element: Literal["AL"] = "AL"
+    matrix_phase: Phase = "FCC_A1"
+
+
+class WorkflowFCCMechanical(Record):
     microstructure_job: UUID | None = None
     microstructure: Microstructure | None = None
-    parameters: AluminumMechanicalInputs
+    parameters: FCCMechanicalInputs
 
     @model_validator(mode="after")
     def single_microstructure(self):
         if (self.microstructure_job is None) == (self.microstructure is None):
             raise ValueError("Provide one modeled or imported microstructure.")
         return self
+
+
+class WorkflowAluminumMechanical(WorkflowFCCMechanical):
+    parameters: AluminumMechanicalInputs

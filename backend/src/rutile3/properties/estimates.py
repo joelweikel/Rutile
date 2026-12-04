@@ -146,7 +146,25 @@ def elastic_reference(document):
             "stiffness_tensor_gpa": matrix.tolist(), **provenance}, None
 
 
-def aggregate(phases, masses):
+def aggregate_elasticity(phases):
+    if len(phases) == 1:
+        phases = [{**phases[0], "volume_fraction": 1}]
+    if not phases or not all(row.get("elasticity") and row.get("volume_fraction") is not None for row in phases):
+        return {"state": "unavailable", "young_modulus_gpa": None,
+                "reason": "Applicable elastic constants and phase volume fractions are required."}
+    kv = sum(row["volume_fraction"] * row["elasticity"]["bulk_modulus_gpa"] for row in phases)
+    gv = sum(row["volume_fraction"] * row["elasticity"]["shear_modulus_gpa"] for row in phases)
+    kr = 1 / sum(row["volume_fraction"] / row["elasticity"]["bulk_modulus_gpa"] for row in phases)
+    gr = 1 / sum(row["volume_fraction"] / row["elasticity"]["shear_modulus_gpa"] for row in phases)
+    kh, gh = (kv + kr) / 2, (gv + gr) / 2
+    return {"state": "estimated", "young_modulus_gpa": 9 * kh * gh / (3 * kh + gh),
+            "voigt_young_gpa": 9 * kv * gv / (3 * kv + gv),
+            "reuss_young_gpa": 9 * kr * gr / (3 * kr + gr),
+            "hill_bulk_gpa": kh, "hill_shear_gpa": gh,
+            "poisson_ratio": (3 * kh - 2 * gh) / (2 * (3 * kh + gh))}
+
+
+def aggregate(phases, masses, *, include_elasticity=True):
     rows = []
     for phase in phases:
         row = dict(phase)
@@ -181,17 +199,8 @@ def aggregate(phases, masses):
                    "method": "Total phase mass / total phase volume using phase-specific atomic molar volumes"}
         for row in rows:
             row["volume_fraction"] = row["fraction"] * row["reference_molar_volume_cm3_mol_atoms"] / volume
-        if all(row.get("elasticity") for row in rows):
-            kv = sum(row["volume_fraction"] * row["elasticity"]["bulk_modulus_gpa"] for row in rows)
-            gv = sum(row["volume_fraction"] * row["elasticity"]["shear_modulus_gpa"] for row in rows)
-            kr = 1 / sum(row["volume_fraction"] / row["elasticity"]["bulk_modulus_gpa"] for row in rows)
-            gr = 1 / sum(row["volume_fraction"] / row["elasticity"]["shear_modulus_gpa"] for row in rows)
-            kh, gh = (kv + kr) / 2, (gv + gr) / 2
-            modulus = {"state": "estimated", "young_modulus_gpa": 9 * kh * gh / (3 * kh + gh),
-                       "voigt_young_gpa": 9 * kv * gv / (3 * kv + gv),
-                       "reuss_young_gpa": 9 * kr * gr / (3 * kr + gr),
-                       "hill_bulk_gpa": kh, "hill_shear_gpa": gh,
-                       "poisson_ratio": (3 * kh - 2 * gh) / (2 * (3 * kh + gh))}
+        if include_elasticity and all(row.get("elasticity") for row in rows):
+            modulus = aggregate_elasticity(rows)
     return {"density": density, "modulus": modulus, "phases": rows,
             "density_coverage_mole_fraction": sum(p["fraction"] for p in rows if p.get("reference_molar_volume_cm3_mol_atoms")),
             "elasticity_coverage_mole_fraction": sum(p["fraction"] for p in rows if p.get("elasticity")),

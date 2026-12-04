@@ -7,14 +7,15 @@ from rutile3.data.processing import physical_source, resolve_sources, validate_p
 from rutile3.data.precipitation import select_parameters
 from rutile3.data.workflow import companion
 from rutile3.domain.processing import ProcessingRequest
-from rutile3.domain.aluminum import AluminumMechanicalInputs
+from rutile3.domain.aluminum import AluminumMechanicalInputs, FCCMechanicalInputs
 from rutile3.domain.microstructure import Microstructure
 from rutile3.engines.matcalc import convert
 from rutile3.engines.processing import calculate_tracer
 from rutile3.engines.tdb import available_phases, parse_tdb
+from rutile3.engines.titanium_quench import calculate_titanium_quench, quench_inputs
 from rutile3.jobs.storage import read_json
-from rutile3.properties.estimates import aggregate
-from rutile3.services.phase_sets import equilibrium_phase_set
+from rutile3.properties.estimates import aggregate, aggregate_elasticity
+from rutile3.services.phase_sets import equilibrium_phase_set, martensitic_phase_set
 from rutile3.services.physical_properties import calculate_properties, local_density_models
 
 
@@ -107,13 +108,14 @@ def submit_assignment(jobs, catalog, body, api_key):
         physical = selected_companion(catalog, body, "physical", parent, request, request["selection"]["selected_id"])
     settings = {**result["settings"], "allow_screening_estimates": False,
                 "include_reference_properties": body.include_reference_properties,
+                "include_network_references": body.include_network_references,
                 "use_physical_density": body.use_physical_density,
                 "phase_choices": {key: value.model_dump(mode="json") for key, value in body.choices.items()}}
     decision = {"selected_id": request["selection"]["selected_id"], "equilibrium_job": parent_id,
                 "physical_sha256": checksum(physical["raw"]) if physical else None}
     result["final"] = phase_set
     return jobs.start(request["source_name"], settings, decision, snapshot=source, upstream=result,
-                      kind="workflow_assignment", physical=physical, api_key=api_key)
+                      kind="workflow_assignment", physical=physical, api_key=api_key if body.include_network_references else None)
 
 
 def submit_branch(jobs, catalog, body, api_key):
@@ -124,15 +126,18 @@ def submit_branch(jobs, catalog, body, api_key):
         assignment_folder, assignment_request, assigned = completed_assignment(jobs, assignment_id, parent_id)
         result["final"] = assigned["phase_set"]
         result["assigned_properties"] = assigned["properties"]
-    role = "physical" if body.operation == "density" else "mobility"
+    if body.operation == "elasticity" and not assignment_id:
+        raise ValueError("Elasticity requires a Final Phase Set.")
+    role = "mobility" if body.operation == "tracer" else "physical"
     attached = None
-    if role != "physical" or body.use_physical_density:
+    if role == "mobility" or (body.operation == "density" and body.use_physical_density):
         companion_parent, companion_request = ((assignment_folder, assignment_request)
             if assignment_id and role == "physical" else (parent, request))
         attached = selected_companion(catalog, body, role, companion_parent, companion_request, request["selection"]["selected_id"])
     settings = {**result["settings"], "include_reference_properties": body.include_reference_properties,
                 "use_physical_density": body.use_physical_density, "allow_screening_estimates": False}
-    if role == "physical":
+    if body.operation == "density":
+        settings["density_only"] = body.density_only
         settings["allow_parent_density"] = body.allow_parent_density
         settings["reevaluate_density_model"] = bool(body.companion_id or body.companion_preset or body.allow_parent_density)
         settings["porosity_volume_fraction"] = body.porosity_volume_fraction
@@ -140,6 +145,8 @@ def submit_branch(jobs, catalog, body, api_key):
     decision = {"selected_id": request["selection"]["selected_id"], "equilibrium_job": parent_id,
                 "assignment_job": assignment_id,
                 f"{role}_sha256": checksum(attached["raw"]) if attached else None}
+    if body.operation == "tracer":
+        decision["tracer_phase"] = body.tracer_phase
     return jobs.start(request["source_name"], settings, decision, snapshot=source, upstream=result,
                       kind=f"workflow_{body.operation}", physical=attached if role == "physical" else None,
                       mobility=attached if role == "mobility" else None, api_key=api_key)
@@ -179,15 +186,37 @@ def submit_precipitation(jobs, catalog, body):
 def submit_solidification(jobs, body):
     parent_id = str(body.equilibrium_job)
     _, request, upstream, source = completed_equilibrium(jobs, parent_id)
-    if upstream["settings"]["family"] != "AL" or not upstream.get("melt"):
-        raise ValueError("Connect an aluminum equilibrium workflow with a verified fully liquid arc melt.")
+    if not upstream.get("melt"):
+        raise ValueError("Connect an equilibrium workflow with a verified fully liquid arc melt.")
     settings = body.model_dump(mode="json", exclude={"equilibrium_job"})
     decision = {"selected_id": request["selection"]["selected_id"], "equilibrium_job": parent_id}
     return jobs.start(request["source_name"], settings, decision, snapshot=source, upstream=upstream,
                       kind="workflow_solidification")
 
 
-def submit_aluminum_mechanical(jobs, body):
+def submit_titanium_quench(jobs, body):
+    parent_id = str(body.equilibrium_job)
+    _, request, upstream, source = completed_equilibrium(jobs, parent_id)
+    quench_inputs(upstream)
+    settings = body.model_dump(mode="json", exclude={"equilibrium_job"})
+    decision = {"selected_id": request["selection"]["selected_id"], "equilibrium_job": parent_id}
+    return jobs.start(request["source_name"], settings, decision, snapshot=source, upstream=upstream,
+                      kind="workflow_titanium_quench")
+
+
+def submit_transformation(jobs, body):
+    from rutile3.engines.phase_transformation import transformation_inputs
+
+    parent_id = str(body.equilibrium_job)
+    _, request, upstream, source = completed_equilibrium(jobs, parent_id)
+    transformation_inputs(upstream, body.parameters, body.cooling_rate_k_s)
+    settings = body.model_dump(mode="json", exclude={"equilibrium_job"})
+    decision = {"selected_id": request["selection"]["selected_id"], "equilibrium_job": parent_id}
+    return jobs.start(request["source_name"], settings, decision, snapshot=source, upstream=upstream,
+                      kind="workflow_transformation")
+
+
+def submit_aluminum_mechanical(jobs, body, *, generic=False):
     parent_id = str(body.microstructure_job) if body.microstructure_job else None
     upstream = {}
     if parent_id:
@@ -201,23 +230,27 @@ def submit_aluminum_mechanical(jobs, body):
     else:
         microstructure = body.microstructure
     upstream["microstructure"] = microstructure.model_dump(mode="json")
-    return jobs.start("Aluminum microstructure", body.parameters.model_dump(mode="json"),
-                      {"microstructure_job": parent_id}, upstream=upstream, kind="workflow_aluminum_mechanical")
+    kind = "workflow_fcc_mechanical" if generic else "workflow_aluminum_mechanical"
+    return jobs.start("FCC microstructure", body.parameters.model_dump(mode="json"),
+                      {"microstructure_job": parent_id}, upstream=upstream, kind=kind)
 
 
 def calculate_aluminum_branch(folder, request, progress):
-    from rutile3.properties.aluminum import calculate_aluminum_mechanical
+    from rutile3.properties.aluminum import calculate_aluminum_mechanical, calculate_fcc_mechanical
 
-    progress({"stage": "mechanical", "message": "Calculating the aluminum flow response"})
+    progress({"stage": "mechanical", "message": "Calculating the calibrated FCC flow response"})
     upstream = read_json(folder / "upstream.json")
     microstructure = Microstructure.model_validate(upstream["microstructure"])
-    parameters = AluminumMechanicalInputs.model_validate(request["settings"])
-    return {"kind": request["kind"], "mechanical": calculate_aluminum_mechanical(microstructure, parameters),
+    generic = request["kind"] == "workflow_fcc_mechanical"
+    schema = FCCMechanicalInputs if generic else AluminumMechanicalInputs
+    parameters = schema.model_validate(request["settings"])
+    calculate = calculate_fcc_mechanical if generic else calculate_aluminum_mechanical
+    return {"kind": request["kind"], "mechanical": calculate(microstructure, parameters),
             "settings": request["settings"],
             "provenance": {"microstructure_job": request["selection"]["microstructure_job"],
                            "microstructure_source": microstructure.source, "microstructure_origin": microstructure.origin,
                            "microstructure_sha256": checksum(microstructure.model_dump_json().encode()),
-                           "model": "fcc_aluminum_voce_v2", "scipy_version": version("scipy"),
+                           "model": "fcc_voce_v1" if generic else "fcc_aluminum_voce_v2", "scipy_version": version("scipy"),
                            "upstream": upstream.get("provenance")}}
 
 
@@ -275,11 +308,37 @@ def assigned_density(folder, upstream):
                     and data["record"].get("shear_modulus_gpa")):
                 row["elasticity"] = None
         rows.append(row)
-    return {**assigned, **aggregate(rows, assigned["atomic_masses_g_mol"]), "physical_density": report}
+    return {**assigned, **aggregate(rows, assigned["atomic_masses_g_mol"], include_elasticity=not settings.get("density_only")), "physical_density": report}
 
 
 def calculate_branch(folder, request, source, progress):
     upstream = read_json(folder / "upstream.json")
+    if request["kind"] == "workflow_elasticity":
+        return {"kind": request["kind"], "equilibrium_job": request["selection"]["equilibrium_job"],
+                "assignment_job": request["selection"]["assignment_job"], "settings": request["settings"],
+                "properties": {"modulus": aggregate_elasticity(upstream["final"]["phases"])},
+                "provenance": dict(upstream["provenance"])}
+    if request["kind"] == "workflow_transformation":
+        from rutile3.domain.workflow import MartensiticTransformation
+        from rutile3.engines.phase_transformation import calculate_transformation
+
+        progress({"stage": "transformation", "message": "Applying the configured martensitic transformation model"})
+        settings = request["settings"]
+        parameters = MartensiticTransformation.model_validate(settings["parameters"])
+        quench = calculate_transformation(upstream, parameters, settings["cooling_rate_k_s"])
+        result = {"kind": request["kind"], "equilibrium_job": request["selection"]["equilibrium_job"],
+                  "settings": settings, "quench": quench,
+                  "provenance": {**upstream["provenance"], "transformation_model": quench["model"],
+                                 "transformation_sources": quench["sources"]}}
+        result["phase_set"] = martensitic_phase_set(result, folder.name)
+        return result
+    if request["kind"] == "workflow_titanium_quench":
+        progress({"stage": "transformation", "message": "Applying the Grade 5 fast-quench model"})
+        quench = calculate_titanium_quench(upstream, request["settings"]["cooling_rate_k_s"])
+        return {"kind": request["kind"], "equilibrium_job": request["selection"]["equilibrium_job"],
+                "settings": request["settings"], "quench": quench,
+                "provenance": {**upstream["provenance"], "transformation_model": quench["model"],
+                               "transformation_sources": quench["sources"]}}
     if request["kind"] == "workflow_optical_colors":
         from rutile3.data.optical import attach_measured_spectra, phase_colors, surface_color
 
@@ -321,8 +380,8 @@ def calculate_branch(folder, request, source, progress):
     if request["kind"] == "workflow_assignment":
         upstream["settings"] = request["settings"]
         progress({"stage": "assigning_phases", "message": "Resolving phase identities and properties"})
-        properties = calculate_properties(folder, upstream, api_key=os.environ.get("MP_API_KEY"),
-                                          phase_choices=request["settings"]["phase_choices"])
+        api_key = os.environ.get("MP_API_KEY") if request["settings"].get("include_network_references", True) else None
+        properties = calculate_properties(folder, upstream, api_key=api_key, phase_choices=request["settings"]["phase_choices"])
         result["phase_set"] = {**upstream["final"], "kind": "final_phase_set", "phase_set_id": folder.name,
                                "phases": properties.pop("phases")}
         result["properties"] = properties
@@ -331,6 +390,8 @@ def calculate_branch(folder, request, source, progress):
         upstream["settings"] = request["settings"]
         result["properties"] = (assigned_density(folder, upstream) if "assigned_properties" in upstream
                                 else processing_properties(folder, upstream, progress))
+        if request["settings"].get("density_only"):
+            result["properties"].pop("modulus", None)
         density = result["properties"].get("density", {})
         porosity = request["settings"].get("porosity_volume_fraction")
         if porosity is not None:
@@ -360,7 +421,8 @@ def calculate_branch(folder, request, source, progress):
         db = parse_tdb(converted)
         _, active = available_phases(db, upstream["composition"]["mole_fraction"])
         result["kawin"] = calculate_tracer(folder, db, upstream["final"], active,
-                                          ProcessingRequest.model_validate(request["settings"]), progress)
+                                          ProcessingRequest.model_validate(request["settings"]), progress,
+                                          selected_phase=request["selection"].get("tracer_phase"))
     if request["selection"].get("assignment_job"):
         result["assignment_job"] = request["selection"]["assignment_job"]
     return result

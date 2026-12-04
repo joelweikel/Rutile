@@ -68,9 +68,14 @@ The lab-grown gem uses a round brilliant cut with a table, crown, girdle, pavili
 
 ## Alloy Studio workflows
 
-The first visit opens **Al–Cu modeling**. Use **Project → Al–Cu starter** to
-open the preset from another saved workflow. Drag a header to move a node and
-drag empty canvas to pan. Scroll or use the zoom buttons to zoom. **Fit graph**
+The project picker opens after the entrance animation on the first visit
+during a browser session. **Project** reopens it. User and example projects
+have separate horizontally scrolling rows. Choose **New** to start a blank
+graph, or open **Magnesium Starter** to calculate equilibrium and estimate the
+density of Mg–3 wt% Al at 250 °C from the calculated phases. The picker shows a graph thumbnail for each
+project unless a workflow has set a custom icon.
+
+Drag a header to move a node and drag empty canvas to pan. Scroll or use the zoom buttons to zoom. **Fit graph**
 fits the current layout. Right-click or press Enter on the focused canvas to
 open Add Node. The groups match the Data screen and start collapsed. Select a
 group to expand it, or type to reveal matching nodes. Use arrow keys and Enter
@@ -89,8 +94,9 @@ with its wires. Use **Undo removal** or Ctrl+Z (Cmd+Z on macOS) before the next
 graph edit to restore the node and wires. The Inspector also offers remove
 and disconnect actions.
 
-Composition supplies additions with an explicit mass or atomic basis and a
-base-element balance. Add further elements in the Inspector. Each schedule
+Composition supplies a base element and any number of distinct additions in
+wt% or at%. Add or remove rows in the Inspector. The base balance updates from
+the total of the additions. Each schedule
 previews temperature in °C by event.
 Open **Edit schedule** to adjust temperatures, pressure in Pa, cooling
 points, and the starting route, or add and reorder events. The chart uses
@@ -98,7 +104,7 @@ event order on its horizontal axis. The solver calculates equilibrium at
 thermal setpoints and records hold durations, quench media, and cold work
 as processing inputs.
 
-Open **Project → Al–Cu optimization starter** for a wired search, or add a
+Open **Project → Cu-rich Al–Cu Density Optimization** for a wired search, or add a
 **Composition Optimizer** and connect its seed, thermodynamic file and schedule.
 The Cu-rich starter minimizes equilibrium density at 1250 K from 90 to 99.9 wt% Cu
 with a 50 mol% disordered FCC minimum. Its high-temperature schedule starts and
@@ -114,10 +120,10 @@ winner's estimated density at each thermal setpoint. Changing the schedule
 changes the equilibrium snapshots. Only the supplied schedule defines elapsed
 processing durations. Density uses supported phase volumes and requires
 coverage of every final phase. Crosses mark unavailable samples. Amber marks
-compositions below the FCC limit. Wider graph cards place their connections on
+compositions below the configured phase-fraction limit. Wider graph cards place their connections on
 the sides of the optimizer, schedule, and microstructure previews.
 
-Wire **Best Composition** to a downstream **Composition** pin or to **Candidate
+Wire **Optimized Composition** to a downstream **Composition** pin or to **Candidate
 override** on a separate Composition node. The optimizer shows the best sample,
 all tested amounts, and any failed evaluations. Use **Apply to seed composition**
 to copy the result to the original editable input. Applying a different amount
@@ -126,7 +132,7 @@ changes the seed and makes that search stale.
 **Thermodynamic File**, **Mobility File**, and **Physical Data File** each show
 their selected file in a compact pill with one output. Phase Data uses the
 same shape. Click the pill to open its settings, or drag the body to move it.
-The starter preselects the MatCalc Al assessment, its
+**Al-Cu Advanced Features** preselects the MatCalc Al assessment, its
 named mobility companion, and configured physical data. Use the Inspector to
 choose a library assessment, change a preset, or upload a file. Wire each
 file directly to its consumer. Dragging from an Assessment input offers the
@@ -136,6 +142,11 @@ the top. Menus expand their groups when they contain eight or fewer options.
 Connect Composition and Assessment to **Binary Phase Diagram**. Set pressure,
 temperature limits and quality in the Inspector. A completed run saves the
 diagram to Data. **Open in Phase Diagrams** opens that result for inspection.
+**Binary Phase Diagram** and **Microstructure** provide Image outputs. The
+microstructure image uses the final sample and configured phase colors and
+grain-boundary setting. **Text to Image** renders typed text with a chosen size,
+alignment, and colors. Connect an Image to **Set Project Icon** and run that
+node or the graph to update the project card.
 Missing required files appear on the affected node and in its Inspector
 before you run it.
 
@@ -143,7 +154,7 @@ before you run it.
 Nodes awaiting inputs show the missing inputs in the Inspector. Each
 play button runs its branch and any stale prerequisite. Editing scientific
 inputs marks dependent results stale. Independent branches are unaffected: the
-Al–Cu starter mechanical node uses a separate measured AA168 microstructure,
+Al–Cu example’s calibrated FCC mechanical node uses a separate measured AA168 microstructure,
 so composition and schedule edits do not invalidate it. Equilibrium publishes a **Phase Set** at the
 last thermal setpoint. **Phase Assignment** shows up to five named inputs on
 the card and every phase in the Inspector. Connect a **Phase Data** node to
@@ -155,17 +166,22 @@ reference. Assignment edits reuse the equilibrium result.
 
 The **Final Phase Set** carries the original balance and composition data,
 screened Materials Project references, local model results, applicable
-attached properties, and coverage reasons. Phase Viewer exposes the phase
-records, and calculation nodes have JSON export. Final Phase Set pins and wires
+attached properties, and coverage reasons. Phase Viewer accepts both Phase Set
+and Final Phase Set records. It displays the martensitic quench output in vol.%
+and equilibrium phase amounts in mol%. Calculation nodes have JSON export. Final Phase Set pins and wires
 use a darker violet than Phase Set. Density reports missing
-phase-volume coverage as a completed result with gaps. Its Inspector offers
-the linked disordered-parent density approximation and labels affected phases.
+phase-volume coverage as a completed result with gaps. It accepts a Phase Set
+or Final Phase Set, or a Composition with Elemental Density Data for an
+additive-volume estimate. The Inspector labels any linked disordered-parent
+density approximation. **Elasticity** uses applicable phase elastic constants
+and, for multiphase mixtures, phase volumes for its isotropic average.
 Tracer results show the selected phase,
 temperature, pressure, and coefficients in m²/s.
 
-The browser restores the last graph and available completed runs from this app
-address. **Project → Export workflow** saves a graph definition without run
-results or uploaded thermodynamic, mobility, and physical-data files. Reopen it
+The browser stores each project’s graph, custom icon, and available run
+references at this app address. **Project → Export workflow** includes the graph
+definition and its custom icon. Run results and uploaded thermodynamic, mobility,
+and physical-data files are separate. Reopen it
 from Project or drop it onto the
 canvas. Use the same available catalog and workspace sources or reselect custom
 files on another installation, then rerun calculations as needed. The Inspector stacks

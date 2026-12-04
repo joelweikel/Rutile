@@ -34,7 +34,7 @@
 .data-element-footer { justify-content: space-between; }
 .data-element-footer .fine { margin-block: 6px; }
 .data-element-scale { display: flex; gap: 6px; align-items: center; }
-.data-element-scale i { width: 42px; height: 7px; border-radius: 4px; background: linear-gradient(to right, #aedeff, #163991); }
+.data-element-scale i { width: 42px; height: 7px; border-radius: 4px; background: linear-gradient(to right, #163991, #aedeff); }
 .data-selected-elements:empty { display: none; }
 .data-selected-elements .secondary { margin: 0; padding-block: 5px; }
 .data-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .75fr); gap: 10px; }

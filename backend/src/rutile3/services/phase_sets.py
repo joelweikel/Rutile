@@ -1,4 +1,4 @@
-"""Immutable equilibrium and property-bearing phase records."""
+"""Immutable calculated and property-bearing phase records."""
 from math import isclose
 
 from rutile3.data.catalog import checksum
@@ -12,7 +12,24 @@ def equilibrium_phase_set(result, job_id):
         for phase in final["phases"]
     ]
     return {**final, "kind": "phase_set", "phase_set_id": job_id, "equilibrium_job": job_id,
+            "phase_state": "equilibrium", "phase_fraction_basis": "mole", "composition_basis": "mole_fraction",
             "pressure_pa": result["settings"]["pressure_pa"], "assessment_sha256": source, "phases": phases}
+
+
+def martensitic_phase_set(result, job_id):
+    quench = result["quench"]
+    source = result["provenance"]["source_sha256"]
+    phases = []
+    for role, phase in zip(("product", "retained_parent"), quench["phases"], strict=True):
+        label = phase["phase"]
+        key = checksum(f"{source}\0martensitic_transformation\0{role}\0{label}".encode())
+        phases.append({**phase, "label": label, "instance_id": "record_" + key,
+                       "fraction": phase["volume_fraction"], "transformation_role": role})
+    return {"kind": "phase_set", "phase_set_id": job_id, "equilibrium_job": result["equilibrium_job"],
+            "phase_state": "martensitic_transformation", "phase_fraction_basis": quench["phase_fraction_basis"],
+            "composition_basis": quench["composition_basis"], "assessment_sha256": source,
+            "temperature_k": quench["temperature_k"], "pressure_pa": quench["pressure_pa"],
+            "assumptions": quench["assumptions"], "phases": phases}
 
 
 def phase_data_match(actual, data, temperature, pressure):

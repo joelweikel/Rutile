@@ -122,7 +122,7 @@ def substitutional_disorder(eq, db, model, composition):
             "max_site_fraction_difference": spread, "site_fraction_tolerance": tolerance}
 
 
-def kawin_transport(db, raw, final, components, request):
+def kawin_transport(db, raw, final, components, request, *, selected_phase=None):
     """Rates are supplementary; equilibrium cooling never uses mobility as kinetics."""
     from kawin.thermo import GeneralThermodynamics
 
@@ -132,8 +132,16 @@ def kawin_transport(db, raw, final, components, request):
 
     mobility_db = parse_tdb(convert(raw, mobility=True)[0])
     mobility_phases = {parameter["phase_name"] for parameter in mobility_db._parameters.all()}
-    candidates = sorted((p for p in final["phases"] if p["phase"] in {"FCC_A1", "BCC_A2", "BCC_B2", "HCP_A3"} & mobility_phases),
-                        key=lambda p: p["fraction"], reverse=True)
+    if selected_phase:
+        candidates = [phase for phase in final["phases"]
+                      if (phase["label"] == selected_phase or phase["phase"] == selected_phase)
+                      and phase["phase"] in mobility_phases]
+        if len(candidates) != 1:
+            return {"state": "unavailable", "reason": "Choose a unique phase or phase instance with compatible mobility records."}, None
+    else:
+        supported = {"FCC_A1", "BCC_A2", "BCC_B2", "HCP_A3"} & mobility_phases
+        candidates = sorted((phase for phase in final["phases"] if phase["phase"] in supported),
+                            key=lambda phase: phase["fraction"], reverse=True)
     reference_only = not candidates
     if candidates:
         matrix = candidates[0]
@@ -160,13 +168,13 @@ def kawin_transport(db, raw, final, components, request):
             "role": ("Phase-restricted reference at nominal bulk composition; this phase is not identified as present in the final equilibrium. " if reference_only else "Final solution-phase composition. ") + "Supplementary transport context; no diffusion or precipitation time integration is applied."}, converted
 
 
-def calculate_tracer(folder, db, final, components, request, progress):
+def calculate_tracer(folder, db, final, components, request, progress, *, selected_phase=None):
     mobility = folder / "source.ddb"
     if not mobility.exists():
         return {"state": "unavailable", "reason": "No compatible mobility companion was supplied for this thermodynamic source."}
     progress({"stage": "mobility", "percent": None, "message": "Calculating Kawin matrix tracer diffusivities"})
     try:
-        transport, converted = kawin_transport(db, mobility.read_bytes(), final, components, request)
+        transport, converted = kawin_transport(db, mobility.read_bytes(), final, components, request, selected_phase=selected_phase)
         if converted is not None:
             (folder / "solver-mobility.ddb").write_bytes(converted)
         return transport

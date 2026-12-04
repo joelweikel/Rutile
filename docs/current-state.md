@@ -22,20 +22,24 @@ The native node editor runs connected calculations in separate jobs. It offers:
 
 | Node or input | Available behavior | Main limits |
 | --- | --- | --- |
-| Composition, Processing Schedule and file inputs | Fixed composition in mass or atomic basis, ordered thermal events, and thermodynamic, mobility and physical-data selections. | Source element lists do not establish assessed interaction coverage or compatibility. |
+| Composition, Processing Schedule and file inputs | Multicomponent fixed composition in mass or atomic basis, ordered thermal events, and thermodynamic, mobility and physical-data selections. | Source element lists do not establish assessed interaction coverage or compatibility. |
 | Equilibrium Along Schedule | Material-point equilibrium at thermal setpoints, including an optional fully liquid melt and sampled equilibrium cooling. | An equilibrium cooling or quench result is not a kinetic solidification or quench prediction. |
-| Binary Phase Diagram | Maps a connected two-element system at fixed pressure and saves the result to Data. | The map covers the full binary composition axis using the connected assessment. |
-| Composition Optimizer | Samples one addition, refines around competitive local optima, and streams the objective vs composition. Supports density or final equilibrium phase fraction, with an optional disordered FCC limit. | Rankings cover feasible candidates with complete estimates. Best Composition can drive a downstream input. |
+| Binary Phase Diagram | Maps a connected two-element system at fixed pressure and saves the result to Data and renders an Image. | The map covers the full binary composition axis using the connected assessment. |
+| Composition Optimizer | Samples one addition, refines around competitive local optima, and streams the objective vs composition. Supports density or final equilibrium phase fraction, with an optional minimum phase-fraction constraint. | Rankings cover feasible candidates with complete estimates. Optimized Composition can drive a downstream input. |
 | Phase Assignment and Phase Viewer | Inspect phase amounts and compositions and attach screened references or local phase properties. Optional research can find missing density and elasticity evidence. | Identity and property applicability are separate; some phases lack usable properties. |
-| Density and Elasticity | Phase-aware density and isotropic elastic estimates where required source data are available; optional user-supplied porosity. | Missing phase volumes or stiffness can prevent a full-alloy result. Solute, temperature, texture and porosity model coverage is limited. |
-| Tracer Diffusivity | Kawin tracer coefficients using the final phase state and a compatible mobility file. | Availability depends on supported phases and mobility data; a reference-only fallback is labeled. |
-| Scheil Solidification | Classic Al-family Scheil history, including phase and liquid compositions and amounts. | Assumes a mixed liquid and no solid diffusion. It does not produce grain size, porosity, or a complete cast microstructure. |
+| Density | Phase-mass and phase-volume aggregation or a composition-based additive-volume estimate from elemental data. Supports sourced porosity. | Requires volumes for all phases or all elemental inputs. The additive-volume route omits excess mixing volume. |
+| Elasticity | Isotropic Voigt–Reuss–Hill bulk, shear, and Young’s moduli from a Final Phase Set. | Requires applicable elastic constants and volume fractions in multiphase states. |
+| Tracer Diffusivity | Kawin tracer coefficients using the final phase state and a compatible mobility file. | Availability depends on phase models and compatible mobility data; a reference-only fallback is labeled. |
+| Scheil Solidification | Classic multicomponent Scheil history, including phase and liquid compositions and amounts. | Assumes a mixed liquid and no solid diffusion. It does not produce grain size, porosity, or a complete cast microstructure. |
+| Martensitic Transformation | Athermal Koistinen–Marburger estimate for a configurable single parent, composition, and imposed quench regime. | Competing transformations, heat transfer, and mechanical predictions require other models. |
 | Precipitation Kinetics | Kawin isothermal kinetics from a compatible solutionized phase state, an aging hold, mobility and supplied model parameters. | A homogeneous matrix, no initial precipitates, fixed shape and bulk nucleation are assumed. General quenching, heterogeneous nucleation and non-isothermal aging are not modeled. |
-| Import Microstructure and Microstructure Viewer | Import measured or modeled microstructure records and inspect the samples with a schematic visualization. | Particle positions and section geometry are illustrative, not reconstructed microscopy. |
-| Aluminum Mechanical Properties | Conditional flow, proof stress, hardness and other available metrics from a precipitation result or imported microstructure and a matched calibration. | Inputs and model validity are condition-specific. Grain state, particle mechanisms, hardening and fracture data may be missing; no general new-alloy prediction is established. |
+| Import Microstructure and Microstructure | Import measured or modeled microstructure records and inspect the samples and output a schematic Image. | Particle positions and section geometry are illustrative, not reconstructed microscopy. |
+| Calibrated FCC Mechanical Properties | Conditional flow, proof stress, hardness and other available metrics from a precipitation result or imported microstructure and a matched calibration. | Inputs and model validity are condition-specific. Grain state, particle mechanisms, hardening and fracture data may be missing; no general new-alloy prediction is established. |
+| Strengthening Contribution and Strengthening Aggregation | Independently calculate calibrated solid-solution, particle-bypass, grain-boundary, and dislocation increments; combine matching contributions into an initial flow stress estimate. | Parameters, phase, stress basis, and material condition must match. |
+| Text to Image and Set Project Icon | Render text as an Image and use any connected Image as the persistent project icon. | Default thumbnails summarize the saved workflow layout. |
 | Phase Colors and Spectral Color | Assign reference swatches or calculate polished phase and surface color from supported spectra; optionally run local DFT for supported structures. | Spectrum and structure coverage is limited. Etched colors are assigned references, not predicted etching. |
 
-The Al–Cu starter includes separate casting and aging branches. Its mechanical
+**Al-Cu Advanced Features** includes separate casting and aging branches. Its mechanical
 node consumes the **AA168 microstructure (TEM)** input and bundled AA168
 calibration; it is not connected to the Composition or Precipitation Kinetics
 nodes. Changing the composition or schedule does not update that measured
@@ -48,7 +52,7 @@ precipitation run does not reproduce the observed heterogeneous nucleation.
 
 ## Guided setup and tensile analysis
 
-**Project → Guided setup** offers Create alloy and Optimize alloy forms. They
+**Project** offers Create alloy and Optimize alloy forms. They
 can submit an equilibrium phase simulation using the specified composition or,
 in Optimize alloy, a nominal composition. Optimize alloy does not run an optimizer or evaluate the entered objectives and property limits.
 [Processing](processing.md)
@@ -65,12 +69,11 @@ assessments; provisional searches may support other compatible phases.
 Identity is not proof that a property transfers to a particular composition
 or condition. [Source and reference methods](processing.md)
 
-The browser stores the last Alloy Studio graph and references to local
-completed jobs. The `.rutile` export contains the workflow definition, not
-the calculation results or uploaded thermodynamic, mobility, and physical-data files. On another installation,
-use the same available sources or reselect the custom files and rerun. Result
-JSON can be exported separately. The Data catalog stores reusable binary
-diagrams. Interrupted jobs do not resume after server shutdown.
+The browser stores Alloy Studio projects with their graphs, icons, and available
+local jobs. A `.rutile` export includes the workflow definition and icon. Run
+results and uploaded sources are separate. Use an available assessment or
+reselect custom source files before rerunning on another installation. The Data
+catalog stores reusable binary diagrams. Interrupted jobs end at server shutdown.
 [Interface guide](ui-ux.md#alloy-studio-workflows)
 
 Independent checks and documented synthetic tests establish selected numerical

@@ -69,15 +69,16 @@ def run(folder):
             write_json(folder / "status.json", {"state": "completed", "stage": "completed", "percent": 100})
             return
         kind = request.get("kind")
-        if kind == "workflow_aluminum_mechanical":
+        if kind in {"workflow_aluminum_mechanical", "workflow_fcc_mechanical"}:
             from rutile3.services.workflow import calculate_aluminum_branch
 
             result = calculate_aluminum_branch(folder, request, progress)
             write_json(folder / "result.json", result)
             write_json(folder / "status.json", {"state": "completed", "stage": "completed", "percent": 100})
             return
-        if kind in {"processing", "workflow_equilibrium", "workflow_assignment", "workflow_density", "workflow_tracer",
-                    "workflow_precipitation", "workflow_optical_colors", "workflow_solidification", "workflow_optimization"}:
+        if kind in {"processing", "workflow_equilibrium", "workflow_assignment", "workflow_density", "workflow_elasticity", "workflow_tracer",
+                    "workflow_precipitation", "workflow_optical_colors", "workflow_solidification", "workflow_optimization",
+                    "workflow_titanium_quench", "workflow_transformation"}:
             progress({"stage": "preparing", "percent": None, "message": "Preparing thermodynamic models"})
             source = (folder / "source.tdb").read_bytes()
             if checksum(source) != request["selection"]["selected_id"]:
@@ -93,16 +94,19 @@ def run(folder):
             from rutile3.services.workflow import calculate_branch, processing_properties
             from rutile3.services.phase_sets import equilibrium_phase_set
 
-            if kind in {"workflow_assignment", "workflow_density", "workflow_tracer", "workflow_precipitation",
-                        "workflow_optical_colors", "workflow_solidification"}:
+            if kind in {"workflow_assignment", "workflow_density", "workflow_elasticity", "workflow_tracer", "workflow_precipitation",
+                        "workflow_optical_colors", "workflow_solidification", "workflow_titanium_quench", "workflow_transformation"}:
                 result = calculate_branch(folder, request, source, progress)
             elif kind == "workflow_optimization":
                 from rutile3.optimization.phase_fraction import search_phase_fraction
 
                 result = search_phase_fraction(folder, request["settings"], progress)
             else:
+                quench_workflow = kind == "workflow_equilibrium" and any(
+                    event["kind"] == "quench" for event in request["settings"].get("events", []))
                 result = calculate_processing(folder, request["settings"], progress, include_transport=kind == "processing",
-                                              include_ordering_evidence=kind == "workflow_equilibrium")
+                                              include_ordering_evidence=kind == "workflow_equilibrium",
+                                              include_ordering_history=quench_workflow)
                 if kind == "processing":
                     result["properties"] = processing_properties(folder, result, progress)
             result["provenance"]["source_name"] = request["source_name"]

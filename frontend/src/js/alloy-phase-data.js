@@ -18,7 +18,7 @@ export function phaseDataMarkup(settings, escape) {
       origin => `<option ${settings.origin === origin ? 'selected' : ''}>${origin}</option>`).join('')}</select></label>` +
     `<div class="studio-phase-numbers">${Object.entries(numericFields).map(
       ([key, label]) => field(key, label, 'number', 'step="any" min="0"')).join('')}</div>` +
-    json('composition_mole_fraction', 'Composition (atomic fractions)', '{"AL": 0.667, "CU": 0.333}', 2000) +
+    json('composition_mole_fraction', 'Composition (atomic fractions)', '{"AL": 0.667, "CU": 0.333}', 6000) +
     json('properties', 'Additional properties (JSON)', '{"thermal_conductivity": {"value": 25, "unit": "W/(m·K)"}}', 10000) + '</details>';
 }
 
@@ -102,7 +102,7 @@ export function phaseDataRequest(settings) {
   }
   const composition = object(settings.composition_mole_fraction, 'composition');
   const fractions = Object.entries(composition);
-  if (!fractions.length || fractions.length > 20 || fractions.some(([element, value]) =>
+  if (!fractions.length || fractions.length > 118 || fractions.some(([element, value]) =>
     !/^[A-Z]{1,2}$/.test(element) || !Number.isFinite(value) || value < 0 || value > 1) ||
     Math.abs(fractions.reduce((sum, [, value]) => sum + value, 0) - 1) > 1e-5) {
     throw new Error('Use uppercase element symbols and atomic fractions that sum to 1.');

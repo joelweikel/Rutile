@@ -56,7 +56,7 @@ class ProcessingRequest(BaseModel):
     database_id: str | None = Field(default=None, max_length=64)
     composition_basis: Literal["mass", "atomic"] = "mass"
     composition_mode: Literal["bounds", "fixed"] = "bounds"
-    additions: list[AdditionBound] = Field(min_length=1, max_length=8)
+    additions: list[AdditionBound] = Field(max_length=117)
     route: Literal["arc_melting", "heat_treatment"] = "arc_melting"
     cooling_model: Literal["equilibrium"] = "equilibrium"
     phase_policy: Literal["all_compatible", "fe_cementite"] = "all_compatible"

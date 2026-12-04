@@ -17,7 +17,7 @@ const assessmentStructures = new Map([
     ['GAMMA_D82','D8₂'], ['ALCU3_D022','D0₂₂']
   ])],
   ['d374ef87267bcebeb4c0bc9329c20dea5b669ed49fa13d9894c0ce8af135c4b0', new Map([
-    ['CHI_A12','A12'], ['SIGMA_D8B','D8ᵦ'], ['SIGMA_OLD','tP30']
+    ['CHI_A12','A12'], ['SIGMA_D8B','D8áµ¦'], ['SIGMA_OLD','tP30']
   ])]
 ]);
 const phaseComposition = phase => Object.entries(phase.composition).map(([c,f])=>`${symbol(c)} ${fmt(f*100,2)}`).join(' · ')+' at%';
@@ -56,6 +56,151 @@ export function predict(sections, x, components) {
   return parts;
 }
 
+function diagramPhases(data) {
+  const phases = new Set((data.cells || []).flatMap(cell => cell.phases.map(phase => phase.phase)));
+  for (const ribbon of data.boundaries?.ribbons || []) {
+    for (const tie of ribbon.ties) for (const phase of tie.phases) phases.add(phase);
+  }
+  for (const band of data.boundaries?.single_phase_bands || []) phases.add(band.phase);
+  return phases;
+}
+
+const rgb = color => color.match(/\w\w/g).map(channel => parseInt(channel, 16));
+const samplesByIndex = data => new Map((data.cells || []).map(cell => [`${cell.xi},${cell.ti}`, cell]));
+
+function sampleAt(data, samples, x, temperature) {
+  const s = data.settings;
+  const xi = Math.max(0, Math.min(s.composition_points - 1, Math.floor(x * s.composition_points)));
+  const ti = Math.max(0, Math.min(s.temperature_points - 1, Math.floor(
+    (temperature - s.temperature_min) / (s.temperature_max - s.temperature_min) * s.temperature_points)));
+  return samples.get(`${xi},${ti}`);
+}
+
+function phaseRGB(phases, color) {
+  const mixed = [0, 0, 0];
+  for (const phase of phases) rgb(color(phase.phase).slice(1)).forEach((value, i) => { mixed[i] += value * phase.fraction; });
+  if (phases.length === 2 && phases[0].phase === phases[1].phase) {
+    return mixed.map(value => value * (0.6 + 0.4 * phases[1].fraction));
+  }
+  return mixed;
+}
+
+function phaseColor(name, index) {
+  if (name.toUpperCase() === 'LIQUID') return '#000000';
+  const hue = index * 137.508 % 360;
+  const channel = n => {
+    const k = (n + hue / 30) % 12;
+    return Math.round(255 * (.63 - .31 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+  };
+  return palette[index] || `#${channel(0)}${channel(8)}${channel(4)}`;
+}
+
+function diagramRaster(data, samples, color, width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx=canvas.getContext('2d'),image=ctx.createImageData(width,height),s=data.settings;
+  for(let y=0;y<height;y++) {
+    const t=s.temperature_max-(y+.5)/height*(s.temperature_max-s.temperature_min),sections=sectionsAt(data.boundaries,t);
+    // Build constant topology spans once per row, then color continuously.
+    const cuts=[...new Set([0,1,...sections.flatMap(r=>[r.left,r.right])])].filter(x=>x>=0&&x<=1).sort((a,b)=>a-b);
+    const spans=cuts.slice(1).map((right,i)=>({left:cuts[i],right,phases:predict(sections,(cuts[i]+right)/2,s.components)}));
+    let span=0;
+    for(let x=0;x<width;x++) {
+      const composition=(x+.5)/width;
+      while(span<spans.length-1&&composition>spans[span].right)span++;
+      const sample=sampleAt(data, samples, composition, t);let phases=spans[span]?.phases;
+      if(phases?.length===2) {
+        const a=phases[0].composition[s.components[1]],b=phases[1].composition[s.components[1]],f=(composition-a)/(b-a);
+        phases=phases.map((p,i)=>({...p,fraction:i?f:1-f}));
+      }
+      if(!phases)phases=sample?.phases;
+      const valid=phases?.length&&(!sample||sample.valid),offset=4*(y*width+x);
+      let c=valid?phaseRGB(phases, color):((x+y)%12<3?[59,71,89]:[13,21,33]);
+      if(valid&&!spans[span]?.phases&&(x+y)%16<2)c=c.map(v=>v*.7); // sampled-only coverage
+      image.data.set([...c.map(v=>Math.max(0,Math.min(255,Math.round(v)))),255],offset);
+    }
+  }
+  ctx.putImageData(image,0,0);
+  return canvas;
+}
+
+export function renderPhaseDiagramImage(data, canvas) {
+  const {components, temperature_min: low, temperature_max: high, pressure} = data.settings;
+  const ctx = canvas.getContext('2d');
+  const left = 58, top = 37, width = canvas.width - 78, height = canvas.height - 143;
+  const x = value => left + width * value;
+  const y = temperature => top + height * (high - temperature) / (high - low);
+  const colors = new Map();
+  let index = 0;
+  for (const name of [...diagramPhases(data)].sort()) colors.set(name, phaseColor(name, name === 'LIQUID' ? 0 : index++));
+  ctx.fillStyle = '#101b29';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(diagramRaster(data, samplesByIndex(data), name => colors.get(name) || '#8796aa', width, height), left, top);
+  ctx.strokeStyle = '#f6f8ff';
+  ctx.lineWidth = 1.2;
+  for (const ribbon of data.boundaries?.ribbons || []) {
+    for (const side of ['left', 'right']) {
+      ctx.beginPath();
+      ribbon.ties.forEach((tie, i) => ctx[i ? 'lineTo' : 'moveTo'](x(tie[side]), y(tie.temperature)));
+      ctx.stroke();
+    }
+  }
+  for (const line of data.boundaries?.invariants || []) {
+    ctx.setLineDash(line.approximate ? [4, 3] : []);
+    ctx.beginPath();
+    ctx.moveTo(x(Math.min(...line.compositions)), y(line.temperature));
+    ctx.lineTo(x(Math.max(...line.compositions)), y(line.temperature));
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for (const cell of data.cells || []) {
+    if (cell.check !== 'disagreement') continue;
+    const px = x((cell.xi + .5) / data.settings.composition_points);
+    const py = y(low + (cell.ti + .5) / data.settings.temperature_points * (high - low));
+    ctx.fillStyle = '#ff295e';
+    ctx.fillRect(px - 2, py - 2, 4, 4);
+  }
+  ctx.strokeRect(left, top, width, height);
+  ctx.fillStyle = '#edf6ff';
+  ctx.font = '600 16px sans-serif';
+  ctx.fillText(`${components.map(symbol).join('–')} equilibrium · ${fmt(pressure, 0)} Pa`, left, 24);
+  ctx.font = '13px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const temperature = low + (high - low) * i / 4;
+    ctx.fillText(`${fmt(temperature, 0)} K`, 5, y(temperature) + 4, left - 8);
+    ctx.textAlign = 'center';
+    ctx.fillText(String(25 * i), x(i / 4), top + height + 18);
+    ctx.textAlign = 'left';
+  }
+  ctx.textAlign = 'center';
+  ctx.fillText(`${symbol(components[1])} (at%)`, left + width / 2, top + height + 39);
+  ctx.textAlign = 'right';
+  if (data.mapping_status === 'partial') ctx.fillText('Partial map', left + width, 24);
+  ctx.textAlign = 'left';
+  ctx.font = '11px sans-serif';
+  let legendX = left, legendY = top + height + 62;
+  for (const [name, color] of colors) {
+    const entryWidth = Math.min(width, ctx.measureText(name).width + 26);
+    if (legendX + entryWidth > left + width) {
+      legendX = left;
+      legendY += 15;
+    }
+    if (legendY > canvas.height - 7) {
+      ctx.fillStyle = '#e4edf7';
+      ctx.fillText('Additional phases in Data', left, canvas.height - 5);
+      break;
+    }
+    ctx.fillStyle = color;
+    ctx.fillRect(legendX, legendY - 9, 9, 9);
+    ctx.strokeStyle = '#95a8bc';
+    ctx.strokeRect(legendX, legendY - 9, 9, 9);
+    ctx.fillStyle = '#e4edf7';
+    ctx.fillText(name, legendX + 13, legendY, entryWidth - 15);
+    legendX += entryWidth;
+  }
+}
+
 export function createPhasePlot() {
   let data=null, complete=false, colors=new Map(), pinned=false, selection=null, samples=new Map(), colorIndex=0;
   let activePhases=new Set();
@@ -66,27 +211,11 @@ export function createPhasePlot() {
     $('workspace').removeAttribute('data-label-dragging');
     $('unpin').inert=false;
   }
-  const rgb=c=>c.match(/\w\w/g).map(h=>parseInt(h,16));
   const color=p=>colors.get(p)||'#8796aa';
-  function phaseRGB(phases) {
-    const mixed=[0,0,0];
-    for(const p of phases) {const c=rgb(color(p.phase).slice(1)); c.forEach((v,i)=>mixed[i]+=v*p.fraction);}
-    // A split phase retains its base color; composition contrast is shown with
-    // a lightness shift and explicit #1/#2 labels, not a fictitious phase color.
-    if(phases.length===2&&phases[0].phase===phases[1].phase) {
-      const f=phases[1].fraction;
-      return mixed.map(v=>v*(0.6+0.4*f));
-    }
-    return mixed;
-  }
   const px=x=>plot.left+x*plot.width;
   const py=t=>plot.top+plot.height-(t-data.settings.temperature_min)/(data.settings.temperature_max-data.settings.temperature_min)*plot.height;
-  function sampleAt(x,t) {
-    const s=data.settings,xi=Math.max(0,Math.min(s.composition_points-1,Math.floor(x*s.composition_points))),ti=Math.max(0,Math.min(s.temperature_points-1,Math.floor((t-s.temperature_min)/(s.temperature_max-s.temperature_min)*s.temperature_points)));
-    return samples.get(`${xi},${ti}`);
-  }
   function at(x,t,sections=sectionsAt(data.boundaries,t)) {
-    const sample=sampleAt(x,t), prediction=predict(sections,x,data.settings.components);
+    const sample=sampleAt(data,samples,x,t), prediction=predict(sections,x,data.settings.components);
     // Failed independent equilibria remain gaps even if a map prediction exists.
     if(sample&&!sample.valid)return {phases:null,sample,prediction,source:'Unresolved equilibrium sample'};
     return {phases:prediction||sample?.phases,sample,prediction,source:prediction?'Boundary interpolation + lever rule':'Nearest independent sample'};
@@ -126,30 +255,7 @@ export function createPhasePlot() {
     $('axis-coordinates').setAttribute('visibility', 'visible');
   }
   function fills() {
-    const width=1005,height=698,canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
-    const ctx=canvas.getContext('2d'),image=ctx.createImageData(width,height),s=data.settings;
-    for(let y=0;y<height;y++) {
-      const t=s.temperature_max-(y+.5)/height*(s.temperature_max-s.temperature_min),sections=sectionsAt(data.boundaries,t);
-      // Build constant topology spans once per row, then color continuously.
-      const cuts=[...new Set([0,1,...sections.flatMap(r=>[r.left,r.right])])].filter(x=>x>=0&&x<=1).sort((a,b)=>a-b);
-      const spans=cuts.slice(1).map((right,i)=>({left:cuts[i],right,phases:predict(sections,(cuts[i]+right)/2,s.components)}));
-      let span=0;
-      for(let x=0;x<width;x++) {
-        const composition=(x+.5)/width;
-        while(span<spans.length-1&&composition>spans[span].right)span++;
-        const sample=sampleAt(composition,t);let phases=spans[span]?.phases;
-        if(phases?.length===2) {
-          const a=phases[0].composition[s.components[1]],b=phases[1].composition[s.components[1]],f=(composition-a)/(b-a);
-          phases=phases.map((p,i)=>({...p,fraction:i?f:1-f}));
-        }
-        if(!phases)phases=sample?.phases;
-        const valid=phases?.length&&(!sample||sample.valid),offset=4*(y*width+x);
-        let c=valid?phaseRGB(phases):((x+y)%12<3?[59,71,89]:[13,21,33]);
-        if(valid&&!spans[span]?.phases&&(x+y)%16<2)c=c.map(v=>v*.7); // sampled-only coverage
-        image.data.set([...c.map(v=>Math.max(0,Math.min(255,Math.round(v)))),255],offset);
-      }
-    }
-    ctx.putImageData(image,0,0);
+    const canvas = diagramRaster(data, samples, color, 1005, 698);
     $('fills').append(svg('image',{x:plot.left,y:plot.top,width:plot.width,height:plot.height,href:canvas.toDataURL()}));
   }
   function boundaries() {
@@ -402,17 +508,11 @@ export function createPhasePlot() {
     $('diagram-details').hidden=true;$('phase-key').hidden=true;$('phase-key').open=false;
     $('sample-summary').open=false;$('point-audit').open=false;
   }, render(value,finished=true) {
-    data=value;complete=finished;pinned=false;selection=null;samples=new Map((data.cells||[]).map(c=>[`${c.xi},${c.ti}`,c]));
-    const phases=new Set((data.cells||[]).flatMap(c=>c.phases.map(p=>p.phase)));for(const r of data.boundaries?.ribbons||[])r.ties.forEach(t=>t.phases.forEach(p=>phases.add(p)));for(const b of data.boundaries?.single_phase_bands||[])phases.add(b.phase);
+    data=value;complete=finished;pinned=false;selection=null;samples=samplesByIndex(data);
+    const phases=diagramPhases(data);
     activePhases=phases; // Keep preview colors stable, but display only current phases.
     for(const p of [...phases].sort())if(!colors.has(p)) {
-      const i=p.toUpperCase()==='LIQUID'?0:colorIndex++;
-      // Golden-angle hue progression beyond the curated palette.
-      const hue=(i*137.508)%360, channel=n=>{
-        const k=(n+hue/30)%12,light=.63,a=.31;
-        return Math.round(255*(light-a*Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0');
-      };
-      colors.set(p,p.toUpperCase()==='LIQUID'?'#000000':palette[i]||`#${channel(0)}${channel(8)}${channel(4)}`);
+      colors.set(p,phaseColor(p,p.toUpperCase()==='LIQUID'?0:colorIndex++));
     }
     axes();fills();boundaries();markers();if(finished)labels();
     $('empty').hidden=true;$('plot').setAttribute('aria-label',`${data.settings.components.map(symbol).join('-')} equilibrium diagram. Arrow keys inspect; Enter pins; Escape unpins.`);

@@ -34,7 +34,7 @@ def equilibrium_density(state, setup, source, masses, pressure):
         if (row.get("density_model") or {}).get("state") != "estimated":
             attach_aluminum_phase_reference(row, masses, source_hash, temperature, pressure)
         rows.append(row)
-    density = aggregate(rows, masses)["density"]
+    density = aggregate(rows, masses, include_elasticity=False)["density"]
     if density["state"] != "estimated":
         missing = [row["label"] for row in rows if not any(
             (row.get(model) or {}).get("state") == "estimated" for model in ("density_model", "crystal_density_model"))]
@@ -62,10 +62,13 @@ def refinement_interval(candidates, ranked):
                 anchors.append(i)
     else:
         # Without a ranked point, probe both sides of the closest known compositions to the limit.
-        fractions = [row for row in rows if row.get("disordered_fcc_mole_fraction") is not None]
+        def constraint(row):
+            return row.get("constraint_mole_fraction", row.get("disordered_fcc_mole_fraction"))
+
+        fractions = [constraint(row) for row in rows if constraint(row) is not None]
         if fractions:
-            highest = max(row["disordered_fcc_mole_fraction"] for row in fractions)
-            anchors = [i for i, row in enumerate(rows) if row.get("disordered_fcc_mole_fraction") == highest]
+            highest = max(fractions)
+            anchors = [i for i, row in enumerate(rows) if constraint(row) == highest]
     intervals = {i for anchor in anchors for i in (anchor - 1, anchor) if 0 <= i < len(rows) - 1}
     if not intervals:
         intervals = range(len(rows) - 1)
@@ -79,12 +82,15 @@ def search_phase_fraction(folder, settings, progress):
     search = WorkflowOptimization.model_validate(settings)
     processing = search.processing.model_dump(mode="json")
     density_objective = search.objective == "density"
-    threshold = search.minimum_disordered_fcc_mole_percent
+    fcc_threshold = search.minimum_disordered_fcc_mole_percent
+    threshold = search.minimum_phase_mole_percent if search.minimum_phase else fcc_threshold
     with warnings.catch_warnings(record=True) as caught:
         setup = prepare_processing(folder, search.processing)
     phases = setup.provenance["phases_considered"]
     if not density_objective and search.phase not in phases:
         raise ValueError(f"{search.phase} is not an active phase model. Choose from: " + ", ".join(phases))
+    if search.minimum_phase and search.minimum_phase not in phases:
+        raise ValueError(f"{search.minimum_phase} is not an active constraint phase model.")
     physical_path = folder / "physical-source.pdb"
     source = PhysicalDensity(physical_path.read_bytes()) if density_objective and physical_path.is_file() else None
     masses = {}
@@ -114,7 +120,7 @@ def search_phase_fraction(folder, settings, progress):
                     "best_amount_percent": ranked[0]["amount_percent"] if ranked else None,
                     "candidates": [{key: row[key] for key in (
                         "amount_percent", "objective_value", "elapsed_seconds", "state", "feasible",
-                        "disordered_fcc_mole_fraction", "reason") if key in row} for row in candidates]}})
+                        "disordered_fcc_mole_fraction", "constraint_mole_fraction", "reason") if key in row} for row in candidates]}})
 
     for index in range(total):
         if index < search.points:
@@ -134,7 +140,7 @@ def search_phase_fraction(folder, settings, progress):
                      "region_percent": region, "objective_value": None, "feasible": None}
         try:
             result = calculate_processing(folder, {**processing, "additions": additions}, include_transport=False,
-                                          include_ordering_evidence=threshold is not None, prepared=setup)
+                                          include_ordering_evidence=density_objective or fcc_threshold is not None, prepared=setup)
         except ValueError as exc:
             candidate.update(state="unavailable", reason=str(exc))
         else:
@@ -142,10 +148,12 @@ def search_phase_fraction(folder, settings, progress):
             solver_warnings.update(provenance["solver_warnings"])
             assumptions = result["assumptions"]
             final = result["final"]
-            fraction = disordered_fcc_fraction(final, provenance["source_sha256"]) if threshold is not None else None
+            fcc = disordered_fcc_fraction(final, provenance["source_sha256"]) if fcc_threshold is not None else None
+            fraction = (sum(phase["fraction"] for phase in final["phases"] if phase["phase"] == search.minimum_phase)
+                        if search.minimum_phase else fcc)
             feasible = threshold is None or 100 * fraction >= threshold
-            candidate.update(disordered_fcc_mole_fraction=fraction, feasible=feasible,
-                             composition=result["composition"], final=final)
+            candidate.update(disordered_fcc_mole_fraction=fcc, constraint_mole_fraction=fraction,
+                             feasible=feasible, composition=result["composition"], final=final)
             if density_objective:
                 density = equilibrium_density(final, setup, source, masses, search.processing.pressure_pa)
                 candidate["density"] = density

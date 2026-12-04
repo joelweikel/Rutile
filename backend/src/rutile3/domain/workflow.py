@@ -41,7 +41,7 @@ class PhaseData(BaseModel):
     origin: Literal["measured", "computed", "sourced"] = "sourced"
     temperature_k: float = Field(gt=0, le=4000)
     pressure_pa: float = Field(gt=0, le=1e9)
-    composition_mole_fraction: dict[Element, Annotated[float, Field(ge=0, le=1)]] = Field(min_length=1, max_length=20)
+    composition_mole_fraction: dict[Element, Annotated[float, Field(ge=0, le=1)]] = Field(min_length=1, max_length=118)
     density_g_cm3: float | None = Field(default=None, gt=0)
     bulk_modulus_gpa: float | None = Field(default=None, gt=0)
     shear_modulus_gpa: float | None = Field(default=None, gt=0)
@@ -71,6 +71,9 @@ class WorkflowEquilibrium(ProcessingRequest):
     optimization_job: UUID | None = None
 
 
+PhaseModel = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9_:+.-]{1,64}$")]
+
+
 class WorkflowOptimization(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     processing: ProcessingRequest
@@ -81,9 +84,11 @@ class WorkflowOptimization(BaseModel):
     points: int = Field(default=17, ge=3, le=41)
     refinement_points: int = Field(default=0, ge=0, le=32)
     objective: Literal["phase_fraction", "density"] = "phase_fraction"
-    phase: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z0-9_:+.-]{1,64}$")] | None = None
+    phase: PhaseModel | None = None
     goal: Literal["maximize", "minimize", "target"] = "maximize"
     target_mole_percent: float = Field(default=50, ge=0, le=100)
+    minimum_phase: PhaseModel | None = None
+    minimum_phase_mole_percent: float | None = Field(default=None, ge=0, le=100)
     minimum_disordered_fcc_mole_percent: float | None = Field(default=None, ge=0, le=100)
     physical_id: CompanionID | None = None
 
@@ -100,6 +105,10 @@ class WorkflowOptimization(BaseModel):
             raise ValueError("Choose the phase model for a phase fraction objective.")
         if self.objective == "density" and self.goal == "target":
             raise ValueError("Choose minimize or maximize for density.")
+        if (self.minimum_phase is None) != (self.minimum_phase_mole_percent is None):
+            raise ValueError("Specify both a constraint phase and its minimum mole percent.")
+        if self.minimum_phase is not None and self.minimum_disordered_fcc_mole_percent is not None:
+            raise ValueError("Choose one phase-fraction constraint.")
         return self
 
 
@@ -108,6 +117,7 @@ class WorkflowPhaseAssignment(BaseModel):
     equilibrium_job: UUID
     choices: dict[PhaseID, PhaseChoice] = Field(default_factory=dict, max_length=100)
     include_reference_properties: bool = True
+    include_network_references: bool = True
     use_physical_density: bool = True
     companion_id: CompanionID | None = None
     companion_preset: CompanionPreset | None = None
@@ -118,6 +128,61 @@ class WorkflowSolidification(BaseModel):
     equilibrium_job: UUID
     temperature_step_k: float = Field(default=5, ge=1, le=25)
     liquid_cutoff: float = Field(default=1e-4, ge=1e-6, le=.01)
+
+
+class WorkflowTitaniumQuench(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    equilibrium_job: UUID
+    cooling_rate_k_s: float = Field(gt=410, le=525)
+
+
+class TransformationReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    source: HttpUrl
+    condition: Text
+    observation: Text
+    solution_temperature_k: float = Field(gt=0)
+    target_temperature_k: float = Field(gt=0)
+    medium: Literal["water", "oil", "air", "brine"]
+    composition_percent: dict[Element, Annotated[float, Field(gt=0, le=100)]] = Field(min_length=1, max_length=118)
+    measurements: dict[Text, PhaseProperty] = Field(max_length=20)
+
+
+class MartensiticTransformation(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    model: Literal["koistinen_marburger"] = "koistinen_marburger"
+    parent_phase: Text
+    require_disordered_parent: bool = False
+    product_label: Text
+    parent_label: Text
+    martensite_start_k: float = Field(gt=0)
+    coefficient_per_k: float = Field(gt=0)
+    solution_temperature_k: tuple[float, float]
+    target_temperature_k: tuple[float, float]
+    cooling_rate_k_s: tuple[float, float]
+    pressure_pa: float = Field(gt=0)
+    composition_basis: Literal["mass", "atomic"]
+    composition_percent: dict[Element, tuple[float, float]] = Field(min_length=1, max_length=118)
+    transformation_source: Text
+    cooling_source: Text
+    applicability: Text
+    reference: TransformationReference | None = None
+
+    @model_validator(mode="after")
+    def validate_ranges(self):
+        for lower, upper in (self.solution_temperature_k, self.target_temperature_k, self.cooling_rate_k_s):
+            if not 0 < lower <= upper:
+                raise ValueError("Temperature and cooling-rate ranges must be positive and ascending.")
+        if any(not 0 < lower <= upper <= 100 for lower, upper in self.composition_percent.values()):
+            raise ValueError("Composition ranges must be positive, ascending percentages.")
+        return self
+
+
+class WorkflowTransformation(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    equilibrium_job: UUID
+    cooling_rate_k_s: float = Field(gt=0)
+    parameters: MartensiticTransformation
 
 
 class OpticalSurface(BaseModel):
@@ -138,7 +203,7 @@ class OpticalPhaseSpectrum(BaseModel):
     source: Text
     surface_condition: Text
     temperature_k: float = Field(gt=0, le=4000)
-    composition_mole_fraction: dict[Element, Annotated[float, Field(ge=0, le=1)]] = Field(min_length=1, max_length=20)
+    composition_mole_fraction: dict[Element, Annotated[float, Field(ge=0, le=1)]] = Field(min_length=1, max_length=118)
     reflectance: list[tuple[Annotated[float, Field(gt=0)], Annotated[float, Field(ge=0, le=1)]]] = Field(min_length=2, max_length=1200)
 
     @model_validator(mode="after")
@@ -156,7 +221,9 @@ class WorkflowBranch(BaseModel):
 
     equilibrium_job: UUID
     assignment_job: UUID | None = None
-    operation: Literal["density", "tracer"]
+    operation: Literal["density", "elasticity", "tracer"]
+    density_only: bool = False
+    tracer_phase: Text | None = None
     companion_id: CompanionID | None = None
     companion_preset: CompanionPreset | None = None
     include_reference_properties: bool = True

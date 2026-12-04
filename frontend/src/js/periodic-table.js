@@ -1,5 +1,8 @@
 import {elementSymbol} from './thermodynamic-library.js';
 
+const fewRelationships = [22, 57, 145];
+const manyRelationships = [174, 222, 255];
+
 const rows = [
   'H . . . . . . . . . . . . . . . . HE',
   'LI BE . . . . . . . . . . B C N O F NE',
@@ -62,7 +65,7 @@ export function periodicTable(root, select) {
     for (const [symbol, button] of buttons) {
       const count = counts.get(symbol) || 0;
       const intensity = maximum > 1 && count > 0 ? Math.log(Math.min(count, maximum)) / Math.log(maximum) : 0;
-      const rgb = [174, 222, 255].map((light, index) => Math.round(light + ([22, 57, 145][index] - light) * intensity));
+      const rgb = fewRelationships.map((dark, index) => Math.round(dark + (manyRelationships[index] - dark) * intensity));
       button.style.backgroundColor = count ? `rgb(${rgb.join(', ')})` : '#000';
       const [r, g, b] = rgb.map(value => ((value / 255 + .055) / 1.055) ** 2.4);
       const luminance = .2126 * r + .7152 * g + .0722 * b;

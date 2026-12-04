@@ -6,6 +6,7 @@ import re
 
 from playwright.sync_api import sync_playwright
 from check_phase_workflow import import_phase_database, stage_phase_import
+from check_studio_projects import WORKSPACE
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_URL = os.environ.get("RUTILE_TEST_URL", "http://127.0.0.1:8000")
@@ -20,11 +21,15 @@ def open_diagrams(page):
 def check_studio(page):
     canvas = page.locator(".studio-viewport")
     inspector = page.locator(".studio-inspector")
-    starter_wires = 19
+    starter_wires = 20
     page.locator("#studio-heading").wait_for()
-    assert page.locator("#studio-heading").evaluate("element => element === document.activeElement")
     page.wait_for_function("count => document.querySelectorAll('.studio-wire').length === count", arg=starter_wires)
     page.wait_for_function("getComputedStyle(document.querySelector('.studio-world')).opacity === '1'")
+    projects = page.get_by_role("dialog", name="Projects")
+    projects.wait_for()
+    page.keyboard.press("Escape")
+    projects.wait_for(state="hidden")
+    assert page.locator('[data-action="project"]').evaluate("element => element === document.activeElement")
     assert page.locator("#screen-studio").evaluate("""element => {
         const box = element.getBoundingClientRect();
         const grid = getComputedStyle(element.querySelector('.studio-viewport'), '::before');
@@ -41,8 +46,8 @@ def check_studio(page):
 
     overlaps = overlapping_nodes()
     assert not overlaps, overlaps
-    assert page.locator("#studio-project-name").inner_text() == "Al–Cu modeling"
-    for node_id in ("precipitation", "aluminum-mechanical", "microstructure-viewer", "measured-microstructure"):
+    assert page.locator("#studio-project-name").inner_text() == "Al-Cu Advanced Features"
+    for node_id in ("precipitation", "mechanical", "microstructure-viewer", "measured-microstructure"):
         note = page.locator(f"[data-node={node_id}] .studio-node-note")
         assert note.get_attribute("data-status") != "blocked"
 
@@ -66,7 +71,7 @@ def check_studio(page):
     page.mouse.move(x + 24, y + 38, steps=5)
     page.mouse.up()
     assert abs(dot.bounding_box()["y"] - box["y"] - 38) < 2
-    saved_route = page.evaluate("JSON.parse(localStorage.getItem('rutile.alloy-studio.v1')).graph.edges[4][4]")
+    saved_route = page.evaluate(WORKSPACE)["graph"]["edges"][4][4]
     assert len(saved_route) == 1
     dot.click(button="right")
     assert dot.count() == 0
@@ -107,7 +112,7 @@ def check_studio(page):
     page.mouse.down()
     page.mouse.move(drop["x"], drop["y"], steps=8)
     page.mouse.up()
-    assert page.locator(".studio-library [data-add]").count() == 4
+    assert page.locator(".studio-library [data-add]").count() == 5
     search.fill("phase viewer")
     search.press("Enter")
     page.wait_for_function("count => document.querySelectorAll('.studio-wire').length === count", arg=starter_wires + 1)
@@ -123,7 +128,7 @@ def check_studio(page):
     page.locator("[data-action=run]").click()
     page.wait_for_function("document.querySelector('[data-action=run]').disabled === false", timeout=360000)
     assert {"solidification", "optical-colors", "phase-assignment", "branch", "precipitation",
-            "aluminum-mechanical"}.issubset(submitted)
+            "fcc-mechanical"}.issubset(submitted)
     assert submitted.count("equilibrium") == 2
     overlaps = overlapping_nodes()
     assert not overlaps, overlaps
@@ -133,22 +138,22 @@ def check_studio(page):
     assert "Density coverage" in inspector.inner_text()
     assert "100 mol% solid" in page.locator("[data-node=solidification] .studio-node-note").inner_text()
     assert "K" in page.locator("[data-node=tracer] .studio-node-note").inner_text()
-    jobs = page.evaluate("""Object.fromEntries(JSON.parse(localStorage.getItem('rutile.alloy-studio.v1')).runs
-        .map(([name, saved]) => [name, saved.job]))""")
+    jobs = {name: saved.get("job") for name, saved in page.evaluate(WORKSPACE)["runs"]}
 
     def result(name):
         response = page.request.get(f"{BASE_URL}/api/jobs/{jobs[name]}/result")
         assert response.ok
         return response.json()
 
-    assert result("density")["properties"]["modulus"]["state"] == "estimated"
+    assert "modulus" not in result("density")["properties"]
+    assert result("elasticity")["properties"]["modulus"]["state"] == "estimated"
     optical = result("optical")
     assert all(row.get("color") for row in optical["optical_phases"])
     assert optical["surface_color"]["state"] == "estimated"
     assert optical["surface_color"]["phase_assignment_job"] == jobs["phase-assignment"]
     kinetics = result("precipitation")["microstructure"]
     assert kinetics["origin"] == "modeled" and kinetics["samples"][-1]["time_s"] == 168 * 3600
-    mechanical = result("aluminum-mechanical")
+    mechanical = result("mechanical")
     assert mechanical["provenance"]["microstructure_origin"] == "measured"
     properties = mechanical["mechanical"]["properties"]
     assert 270 < properties["proof_stress"]["value_mpa"] < 276
@@ -156,21 +161,20 @@ def check_studio(page):
     assert properties["tensile_strength"]["state"] == "unavailable"
     assert "rising_curve_endpoint" in properties["tensile_strength"]
     with page.expect_request(re.compile(r"/api/workflow/branch$")) as rerun:
-        page.get_by_role("button", name="Run Density and Elasticity", exact=True).click()
+        page.get_by_role("button", name="Run Density", exact=True).click()
     assert rerun.value.post_data_json["operation"] == "density"
     assert rerun.value.post_data_json["equilibrium_job"] == jobs["equilibrium"]
     page.wait_for_function("document.querySelector('[data-action=run]').disabled === false", timeout=90000)
     page.locator("#screen-studio").screenshot(path=str(ROOT / "workspace" / "alloy-studio-preview.png"))
     composition = page.locator("[data-node=composition]")
     composition.locator("[data-title]").click()
-    amount = composition.get_by_label("Addition (%)")
+    amount = inspector.get_by_label("Addition 1 (wt%)")
     amount.fill("5")
-    amount.press("Enter")
-    assert inspector.get_by_label("Addition (%)").input_value() == "5"
+    amount.press("Tab")
     assert composition.locator("[data-balance]").inner_text() == "Balance · AL 95 wt%"
-    inspector.get_by_label("Addition (%)").fill("6")
-    inspector.get_by_label("Addition (%)").press("Tab")
-    assert amount.input_value() == "6"
+    amount.fill("6")
+    amount.press("Tab")
+    assert composition.locator("[data-balance]").inner_text() == "Balance · AL 94 wt%"
     assert "Stale" in page.locator("[data-node=equilibrium] .studio-node-note").inner_text()
     schedule = page.locator("[data-node=schedule]")
     schedule.locator("[data-title]").click()
