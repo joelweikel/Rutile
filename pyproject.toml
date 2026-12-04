@@ -10,6 +10,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi",
+    # FastAPI 0.165.1 passes positional arguments removed by OpenTelemetry 1.46.
+    "opentelemetry-api<1.46",
     "uvicorn",
     "pycalphad",
     "scheil",

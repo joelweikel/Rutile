@@ -8,14 +8,27 @@ fail() {
     exit 1
 }
 
+python_supported() {
+    "$1" -c 'import sys; sys.exit(sys.version_info[:2] < (3, 12))' >/dev/null 2>&1
+}
+
 if [ ! -x .venv/bin/python ]; then
-    command -v python3.12 >/dev/null 2>&1 || fail "Install Python 3.12, then launch Rutile again."
-    printf "Creating Rutile's Python 3.12 environment...\n"
-    python3.12 -m venv .venv || fail "Could not create Rutile's Python environment. Check the error above."
+    # Finder may start the launcher without Homebrew's bin directories on PATH.
+    export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+    python_command=
+    for candidate in python3 python python3.12; do
+        if python_supported "$candidate"; then
+            python_command="$candidate"
+            break
+        fi
+    done
+    [ -n "$python_command" ] || fail "Install Python 3.12 or newer and make it available as python3 or python."
+    printf "Creating Rutile's Python environment with %s...\n" "$("$python_command" --version)"
+    "$python_command" -m venv .venv || fail "Could not create Rutile's Python environment. Check the error above."
 fi
 
-.venv/bin/python -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || \
-    fail "Rutile requires a Python 3.12 virtual environment in .venv. Check your existing environment."
+python_supported .venv/bin/python || \
+    fail "Rutile needs Python 3.12 or newer. Rename the existing .venv folder and launch Rutile again."
 
 if ! .venv/bin/python -c 'import rutile3, uvicorn, mcp' >/dev/null 2>&1; then
     printf "Installing Rutile's dependencies. This can take a few minutes...\n"

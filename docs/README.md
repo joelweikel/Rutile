@@ -21,6 +21,8 @@
 - [Roadmap](roadmap.md): priorities and remaining validation.
 - [Verification](../backend/tests/README.md) and
   [developer utilities](../scripts/README.md): test scope and integration checks.
+- [Coding-agent transcript](codex/transcript.txt): chronological user messages
+  and assistant replies grouped by chat.
 
 [Architecture decisions](decisions/README.md) records consequential choices.
 The roadmap tracks unfinished work; current methods and controls are described

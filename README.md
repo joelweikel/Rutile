@@ -9,7 +9,8 @@ are available for Al, Fe, Mg, Mo, Ni, and Ti.
 
 ## Setup and run
 
-Install Python 3.12, then clone or download this repository and open its folder.
+Install Python 3.12 on Windows or Python 3.12 or newer on macOS and Linux.
+Then clone or download this repository and open its folder.
 Rutile runs locally. The included phase diagrams, MatCalc equilibrium simulations,
 and supported offline property estimates are available without a Materials
 Project API key.
@@ -31,16 +32,22 @@ folder and grant the launcher permission to run:
 chmod +x run-rutile.command
 ```
 
-Then double-click `run-rutile.command` in Finder. Like the Windows launcher, it
-creates the Python 3.12 environment and installs dependencies on the first run,
-then opens Rutile in your browser. Python 3.12 must already be installed.
+Then double-click `run-rutile.command` in Finder. On the first run the launcher
+looks for Python 3.12 or newer as `python3`, `python`, or `python3.12`, creates
+the virtual environment, installs dependencies, and opens Rutile in your browser.
 You can also run `bash run-rutile.command` from Terminal, with arguments
 like `--port 8001` if you want to.
 
+On Intel Macs, use Python 3.12 or 3.13 for installation from prebuilt
+packages. Python 3.14 may require building scientific dependencies from source.
+
 **Linux (or manual macOS setup)**
 
+Check that `python3 --version` reports 3.12 or newer. If your interpreter is
+named `python`, use that name to create the environment.
+
 ```sh
-python3.12 -m venv .venv
+python3 -m venv .venv
 .venv/bin/python -m pip install -e .
 .venv/bin/python scripts/run_app.py --open
 ```
