@@ -205,11 +205,15 @@ def submit_titanium_quench(jobs, body):
 
 
 def submit_transformation(jobs, body):
-    from rutile3.engines.phase_transformation import transformation_inputs
+    from rutile3.engines.phase_transformation import CompositionOutsideCalibration, transformation_inputs
 
     parent_id = str(body.equilibrium_job)
     _, request, upstream, source = completed_equilibrium(jobs, parent_id)
-    transformation_inputs(upstream, body.parameters, body.cooling_rate_k_s)
+    try:
+        transformation_inputs(upstream, body.parameters, body.cooling_rate_k_s)
+    except CompositionOutsideCalibration:
+        if not body.equilibrium_on_unsupported_composition:
+            raise
     settings = body.model_dump(mode="json", exclude={"equilibrium_job"})
     decision = {"selected_id": request["selection"]["selected_id"], "equilibrium_job": parent_id}
     return jobs.start(request["source_name"], settings, decision, snapshot=source, upstream=upstream,
@@ -320,16 +324,23 @@ def calculate_branch(folder, request, source, progress):
                 "provenance": dict(upstream["provenance"])}
     if request["kind"] == "workflow_transformation":
         from rutile3.domain.workflow import MartensiticTransformation
-        from rutile3.engines.phase_transformation import calculate_transformation
+        from rutile3.engines.phase_transformation import CompositionOutsideCalibration, calculate_transformation
 
         progress({"stage": "transformation", "message": "Applying the configured martensitic transformation model"})
         settings = request["settings"]
         parameters = MartensiticTransformation.model_validate(settings["parameters"])
-        quench = calculate_transformation(upstream, parameters, settings["cooling_rate_k_s"])
-        result = {"kind": request["kind"], "equilibrium_job": request["selection"]["equilibrium_job"],
-                  "settings": settings, "quench": quench,
-                  "provenance": {**upstream["provenance"], "transformation_model": quench["model"],
-                                 "transformation_sources": quench["sources"]}}
+        parent_id = request["selection"]["equilibrium_job"]
+        result = {"kind": request["kind"], "equilibrium_job": parent_id,
+                  "settings": settings, "provenance": dict(upstream["provenance"])}
+        try:
+            quench = calculate_transformation(upstream, parameters, settings["cooling_rate_k_s"])
+        except CompositionOutsideCalibration as exc:
+            if not settings.get("equilibrium_on_unsupported_composition"):
+                raise
+            return {**result, "quench": {"state": "unavailable", "reason": str(exc)},
+                    "phase_set": equilibrium_phase_set(upstream, parent_id)}
+        result["quench"] = quench
+        result["provenance"].update(transformation_model=quench["model"], transformation_sources=quench["sources"])
         result["phase_set"] = martensitic_phase_set(result, folder.name)
         return result
     if request["kind"] == "workflow_titanium_quench":

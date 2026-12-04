@@ -16,6 +16,9 @@ from rutile3.engines.tdb import describe
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 WORKSPACE = Path(os.environ.get("RUTILE_WORKSPACE", PROJECT_ROOT / "workspace")).resolve()
 BUNDLED_SOURCE_ROOT = PROJECT_ROOT / "data" / "matcalc"
+BUNDLED_ASSESSMENTS = {
+    "bd06016e51db2bef626a65b9f3a00b660e9b1c8a7c8c10e4d0ad8867809c62e4": "AlCu-21Kro.tdb",
+}
 SOURCE_ROOT = Path(os.environ.get("RUTILE_DATABASE_ROOT", BUNDLED_SOURCE_ROOT))
 PARSER = f"pycalphad {version('pycalphad')} / catalog 3"
 SUFFIXES = {".tdb", ".tbd"}
@@ -261,11 +264,21 @@ class Catalog:
                 for location in record["locations"]
             ):
                 return record
+        if filename := BUNDLED_ASSESSMENTS.get(key):
+            path = PROJECT_ROOT / "examples" / filename
+            if path.is_file():
+                raw = path.read_bytes()
+                if checksum(raw) == key:
+                    return {"id": key, "sha256": key, "name": filename, "label": filename,
+                            "source": "examples", "parser": PARSER,
+                            "locations": [{"path": str(path), "available": True}], **self.parse_metadata(raw)}
         raise ValueError("Database version not found. Rescan the library.")
 
     def verified_source(self, record):
         imports = self.workspace.resolve() / "imports"
         locations = sorted(record["locations"], key=lambda location: not Path(location["path"]).is_relative_to(imports))
+        if filename := BUNDLED_ASSESSMENTS.get(record["id"]):
+            locations.append({"path": str(PROJECT_ROOT / "examples" / filename), "available": True})
         for location in locations:
             if not location["available"]:
                 continue

@@ -305,6 +305,8 @@ export function optimizationStarter() {
   Object.assign(seed, {x: 0, y: 0, label: 'Seed composition'});
   seed.settings.additions[0].amount = 96;
   Object.assign(assessment, {x: 0, y: 264});
+  assessment.settings = {preset: '', file: {name: 'AlCu-21Kro.tdb',
+    id: 'bd06016e51db2bef626a65b9f3a00b660e9b1c8a7c8c10e4d0ad8867809c62e4'}};
   Object.assign(physicalFile, {x: 0, y: 328});
   Object.assign(schedule, {x: 0, y: 405});
   schedule.label = 'High-temperature casting schedule';

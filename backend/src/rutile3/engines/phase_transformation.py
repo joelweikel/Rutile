@@ -3,6 +3,10 @@
 from math import expm1, isclose
 
 
+class CompositionOutsideCalibration(ValueError):
+    """The supplied composition is outside the transformation model's scope."""
+
+
 def koistinen_marburger(temperature_k, start_k, coefficient_per_k):
     return -expm1(-coefficient_per_k * max(0, start_k - temperature_k))
 
@@ -20,7 +24,7 @@ def transformation_inputs(equilibrium, parameters, rate):
     if (composition["input_basis"] != parameters.composition_basis
             or nominal.keys() != parameters.composition_percent.keys()
             or not all(within(value, parameters.composition_percent[element]) for element, value in nominal.items())):
-        raise ValueError("The nominal composition or basis falls outside the transformation calibration.")
+        raise CompositionOutsideCalibration("The nominal composition or basis falls outside the transformation calibration.")
     if not isclose(settings["pressure_pa"], parameters.pressure_pa, abs_tol=1, rel_tol=0):
         raise ValueError("The pressure falls outside the transformation calibration.")
     if not within(rate, parameters.cooling_rate_k_s):

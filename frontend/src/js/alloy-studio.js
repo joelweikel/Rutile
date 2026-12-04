@@ -26,6 +26,18 @@ function restoreWorkspace(saved) {
   const runs = Array.isArray(saved.runs) ? saved.runs.slice(0, 200) : [];
   const project = typeof saved.project === 'string' && (examples.has(saved.project) || saved.project === graph.researchProject)
     ? saved.project : graph.researchProject;
+  const assessment = project === 'optimization' && graph.nodes.find(node => node.id === 'assessment-file');
+  if (assessment?.type === 'assessmentFile' && assessment.settings.preset === 'AL' && !assessment.settings.file) {
+    const starterGraph = restoreGraph(optimizationStarter());
+    const starterAssessment = starterGraph.nodes.find(node => node.id === 'assessment-file');
+    const nodeSettings = nodes => nodes.map(({id, type, settings}) => [id, type, settings]);
+    if (graph.name === starterGraph.name && JSON.stringify(graph.edges) === JSON.stringify(starterGraph.edges) &&
+        JSON.stringify(nodeSettings(graph.nodes)) === JSON.stringify(nodeSettings(starterGraph.nodes.map(node =>
+          node === starterAssessment ? {...node, settings: assessment.settings} : node)))) {
+      assessment.settings = starterAssessment.settings;
+      return {graph, runs: [], project};
+    }
+  }
   if (project === 'magnesium' && graph.name === 'Magnesium Starter' && !graph.icon &&
       graph.nodes.length === 3 && graph.edges.length === 2) {
     const [composition, data, density] = graph.nodes;
@@ -93,10 +105,17 @@ function phaseTable(value) {
   const volume = set.phase_fraction_basis === 'volume';
   return `<div class="studio-condition"><span>${format(set.temperature_k)} K</span>
     <span>${format(set.pressure_pa ?? value.settings.pressure_pa)} Pa</span>
-    ${set.phase_state === 'martensitic_transformation' ? '<span>Modeled quench</span>' : ''}</div>
+    ${set.phase_state === 'martensitic_transformation' ? '<span>Modeled quench</span>' : ''}
+    ${value.quench?.state === 'unavailable' ? '<span>Equilibrium at quench target</span>' : ''}</div>
+    ${value.quench?.state === 'unavailable' ? `<p class="fine">${esc(value.quench.reason)}</p>` : ''}
     <table><thead><tr><th>Phase</th><th>${volume ? 'vol.%' : 'mol%'}</th><th>Composition (at%)</th></tr></thead><tbody>
-    ${set.phases.map(phase => `<tr><td>${esc(phase.label)}</td><td>${format(phase.fraction * 100)}</td>
-      <td>${Object.entries(phase.composition).map(([element, amount]) => `${esc(element)} ${format(amount * 100)}`).join('<br>')}</td></tr>`).join('')}
+    ${set.phases.map(phase => {
+      const evidence = phase.substitutional_disorder;
+      const parent = evidence?.state === 'disordered' && evidence.parent === phase.linked_disordered_phase && evidence.parent;
+      const label = parent ? `${esc(parent)} (disordered)<br><span class="fine">${esc(phase.label)} model</span>` : esc(phase.label);
+      return `<tr><td>${label}</td><td>${format(phase.fraction * 100)}</td>
+        <td>${Object.entries(phase.composition).map(([element, amount]) => `${esc(element)} ${format(amount * 100)}`).join('<br>')}</td></tr>`;
+    }).join('')}
     </tbody></table>${set.kind === 'final_phase_set' ? set.phases.map(phase =>
       `<details><summary>${esc(phase.label)} properties</summary>${phaseProperties(phase, esc, format)}</details>`).join('') : ''}
     <details><summary>Source and assumptions</summary><p>${esc(value.provenance.source_name)}</p>
@@ -111,7 +130,7 @@ function resultMarkup(node, saved, appearance) {
     node.type === 'microstructureViewer' ? node.settings : null);
   if (node.type === 'opticalColors') return surfaceMarkup(result.surface_color) + opticalResultMarkup(result, esc, format);
   if (node.type === 'solidification') return solidificationMarkup(result.solidification);
-  if (node.type === 'transformation') return transformationMarkup(result.quench);
+  if (node.type === 'transformation') return result.quench.state === 'unavailable' ? phaseTable(result) : transformationMarkup(result.quench);
   if (node.type === 'fccMechanical') return mechanicalMarkup(result);
   if (node.type === 'optimizer') return optimizationMarkup(result);
   if (node.type === 'binaryDiagram') {
@@ -692,9 +711,9 @@ export function initAlloyStudio(root, openDiagram) {
         return {text: `${format(100 * value.samples.at(-1).solid_fraction_mole)} mol% solid`,
           state: value.state === 'completed' ? 'complete' : 'coverage'};
       }
-      if (node.type === 'transformation') return {
-        text: `${format(100 * result.quench.phases[0].volume_fraction)} vol.% ${result.quench.phases[0].phase}`, state: 'complete',
-      };
+      if (node.type === 'transformation') return result.quench.state === 'unavailable'
+        ? {text: 'Quench estimate unavailable · equilibrium shown', state: 'coverage'}
+        : {text: `${format(100 * result.quench.phases[0].volume_fraction)} vol.% ${result.quench.phases[0].phase}`, state: 'complete'};
       if (node.type === 'fccMechanical') {
         const properties = Object.values(result.mechanical.properties);
         const count = properties.filter(row => row.state === 'estimated').length;

@@ -106,9 +106,10 @@ as processing inputs.
 
 Open **Project → Cu-rich Al–Cu Density Optimization** for a wired search, or add a
 **Composition Optimizer** and connect its seed, thermodynamic file and schedule.
-The Cu-rich starter minimizes equilibrium density at 1250 K from 90 to 99.9 wt% Cu
-with a 50 mol% disordered FCC minimum. Its high-temperature schedule starts and
-ends at 1250 K and melts at 1500 K. It uses 17 evenly spaced samples and up
+The Cu-rich starter uses the bundled Kroupa–Zobač–Richter Al–Cu binary assessment
+and MatCalc DP density data. It minimizes equilibrium density at 1250 K from
+90 to 99.9 wt% Cu with a 50 mol% disordered FCC minimum. Its high-temperature
+schedule starts and ends at 1250 K and melts at 1500 K. It uses 17 evenly spaced samples and up
 to 12 refinement samples. Refinement bisects intervals near the best and
 comparable local optima. The objective can also be a named phase fraction,
 with maximize, minimize, or match-target goals. The search varies one addition

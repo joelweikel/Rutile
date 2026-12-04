@@ -100,8 +100,10 @@ disconnect it or double-click it to add a draggable reroute dot. Use
 
 Open **Project → Cu-rich Al–Cu Density Optimization** and select **Run graph** to search
 90–99.9 wt% Cu for minimum equilibrium density at 1250 K with at least 50 mol%
-disordered FCC. The optimizer plots the initial grid and refinement samples as
-they finish. Its **Best Composition** output supplies the downstream composition input.
+disordered FCC. The project uses the bundled [Al–Cu binary assessment](examples/README.md#alcu)
+for equilibrium and MatCalc DP for the density estimate. The optimizer plots
+the initial grid and refinement samples as they finish. Its **Best Composition**
+output supplies the downstream composition input.
 [Optimizer controls](docs/ui-ux.md#alloy-studio-workflows)
 
 Open **Project → Al-Cu Advanced Features** for the casting and aging branches of

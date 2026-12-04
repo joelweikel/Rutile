@@ -183,6 +183,7 @@ class WorkflowTransformation(BaseModel):
     equilibrium_job: UUID
     cooling_rate_k_s: float = Field(gt=0)
     parameters: MartensiticTransformation
+    equilibrium_on_unsupported_composition: bool = False
 
 
 class OpticalSurface(BaseModel):

@@ -109,7 +109,7 @@ effects and steel property coverage require their own models and validation.
 ## Grade 5 titanium fast quench
 
 Open **Alloy Studio → Project → Grade 5 Titanium**, select **Run graph**,
-then open the **Grade 5 Titanium Quench** node in the Inspector. The example
+then open the **Martensitic Transformation** node in the Inspector. The example
 uses the bundled Ti assessment, nominal Ti–6 wt% Al–4 wt% V, a 1050 °C
 solutionizing setpoint at 101325 Pa, and a water quench to 25 °C. The imposed
 cooling rate of 525 K/s at 900 °C represents the fast-cooling case in [Ahmed
@@ -127,6 +127,12 @@ coefficient and has no quantitative benchmark in this example. The model
 accepts imposed rates above 410 and up to 525 K/s and targets from 25 to
 575 °C. Slower cooling, mixed starting phases, tempering, and repeated
 thermal cycles need additional transformation models.
+
+To try Grade 9, edit **Composition** to 3 wt% Al and 2.5 wt% V with Ti as
+the balance, then rerun the graph. The **Phase Viewer** shows the calculated
+equilibrium at the schedule's quench target in mol%. The transformation node
+marks the quench estimate unavailable because the Grade 5 calibration does
+not cover Grade 9.
 
 The Inspector shows the equilibrium result at the same target on a molar
 basis. It also shows the acicular α′ observation, 0.2% proof stress,

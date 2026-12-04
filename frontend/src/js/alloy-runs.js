@@ -253,7 +253,8 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog, vi
       const rate = node.settings.coolingRate;
       if (!(rate > 0)) throw new Error('Enter a positive cooling rate.');
       const parameters = jsonObject(node.settings.parameters, 'transformation parameters');
-      return {equilibrium_job: current(parent)?.job ?? null, cooling_rate_k_s: rate, parameters};
+      return {equilibrium_job: current(parent)?.job ?? null, cooling_rate_k_s: rate, parameters,
+        equilibrium_on_unsupported_composition: true};
     }
     if (node.type === 'solidification') {
       if (!parent) throw new Error('Connect an equilibrium workflow with an arc melt.');
@@ -514,6 +515,8 @@ export function createStudioRuns(getGraph, changed, report, getSourceCatalog, vi
             message = 'Complete · phase volume data missing';
           } else if (node.type === 'tracer' && result.kawin?.state === 'unavailable') {
             message = 'Complete · tracer data unavailable';
+          } else if (node.type === 'transformation' && result.quench.state === 'unavailable') {
+            message = 'Equilibrium available · quench estimate unavailable';
           }
           report(node, message, 100);
           return;

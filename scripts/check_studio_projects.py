@@ -102,6 +102,22 @@ def check_projects(page):
     expect(inspector.get_by_role("columnheader", name="vol.%")).to_be_visible()
     expect(inspector.get_by_role("cell", name="Retained beta", exact=True)).to_be_visible()
 
+    page.locator('[data-node="composition"] [data-title]').click()
+    for i, amount in enumerate(("3", "2.5"), 1):
+        addition = inspector.get_by_role("spinbutton", name=f"Addition {i} (wt%)")
+        addition.fill(amount)
+        addition.press("Tab")
+    grade9 = run_graph(page)
+    jobs = dict(grade9["runs"])
+    equilibrium = page.request.get(f"{BASE_URL}/api/jobs/{jobs['equilibrium']['job']}/result").json()
+    assert equilibrium["composition"]["nominal_percent"] == {"TI": 94.5, "AL": 3, "V": 2.5}
+    result = page.request.get(f"{BASE_URL}/api/jobs/{jobs['transformation']['job']}/result").json()
+    assert result["quench"]["state"] == "unavailable"
+    assert result["phase_set"] == equilibrium["phase_set"]
+    page.locator('[data-node="phase-viewer"] [data-title]').click()
+    expect(inspector.get_by_text("Equilibrium at quench target")).to_be_visible()
+    expect(inspector.get_by_role("columnheader", name="mol%", exact=True)).to_be_visible()
+
     choose_project(page, "ni-al")
     nickel = run_graph(page)
     assert nickel["graph"]["icon"]["src"] != initial_ni
@@ -113,7 +129,13 @@ def check_projects(page):
     expect(page.locator('[data-node="optical"] .studio-node-note')).to_contain_text("2 of 2")
     choose_project(page, "optimization")
     optimization = run_graph(page)
-    assert any(saved["job"] for node, saved in optimization["runs"] if node == "optimized-equilibrium")
+    jobs = dict(optimization["runs"])
+    result = page.request.get(f"{BASE_URL}/api/jobs/{jobs['optimizer']['job']}/result").json()
+    assert result["provenance"]["database"] == "AlCu-21Kro.tdb"
+    assert result["best"]["disordered_fcc_mole_fraction"] >= .5
+    result = page.request.get(f"{BASE_URL}/api/jobs/{jobs['optimized-equilibrium']['job']}/result").json()
+    assert result["provenance"]["database"] == "AlCu-21Kro.tdb"
+    assert {row["phase"] for row in result["phase_set"]["phases"]} == {"BCC_A2", "FCC_A1"}
     expect(page.locator('[data-node="optimizer"] [data-pin="candidate"]')).to_have_text(re.compile("Optimized Composition"))
 
     choose_project(page, "new")
